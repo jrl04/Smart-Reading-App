@@ -132,7 +132,9 @@ fun LetterBasketScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -
     LaunchedEffect(roundIndex) { audio.playLetterName(target.letter) }
 
     fun evaluate(cardId: Int) {
-        if (lockInput) return
+        // Also blocks re-firing while a wrong-answer flash is still showing, not just while
+        // the round-ending word popup is up -- otherwise rapid mis-taps queue repeat SFX.
+        if (lockInput || feedback is AnswerFeedback.Incorrect) return
         val card = cards.firstOrNull { it.id == cardId && !it.found } ?: return
         if (card.isTarget) {
             audio.playSfx(Sfx.CORRECT)
@@ -209,7 +211,7 @@ fun LetterBasketScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -
                             state = dropState,
                             candidateKeys = cards.filter { !it.found }.map { it.id }.toSet(),
                             hitRadiusPx = hitRadiusPx,
-                            locked = lockInput,
+                            locked = lockInput || feedback is AnswerFeedback.Incorrect,
                             onDrop = { id -> evaluate(id) }
                         )
                 ) {

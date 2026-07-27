@@ -96,6 +96,11 @@ fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
     }
 
     fun onPick(letter: Char) {
+        // The drag path is already locked via dropBasketGestures(locked = filledLetter !=
+        // null, ...); this mirrors that guard for the tap path on the same chips, which had
+        // no such guard -- without it, re-tapping the already-correct chip mid-delay re-fires
+        // the correct SFX/word and restarts the round-advance countdown.
+        if (filledLetter != null) return
         if (letter == missingLetter) {
             filledLetter = letter
             dropState.reset()
@@ -241,6 +246,7 @@ fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
                                                 wrongLetter == c -> ChoiceState.WRONG
                                                 else -> ChoiceState.IDLE
                                             },
+                                            enabled = filledLetter == null,
                                             onClick = { onPick(c) }
                                         )
                                     }

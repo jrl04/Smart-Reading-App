@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -89,6 +90,9 @@ fun ListenMatchScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
     }
 
     fun onPick(choice: LetterChoice) {
+        // Blocks re-tapping any choice while the previous pick's feedback/audio is still
+        // resolving, so a fast second tap can't restart the correct-answer sequence.
+        if (feedback !is AnswerFeedback.None || pendingPraise) return
         if (choice.baseLetter == round.letter) {
             audio.playWord(round.word, rate = 0.9f)
             pendingPraise = true
@@ -176,6 +180,7 @@ fun ListenMatchScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
                             letter = choice.display,
                             size = metrics.choiceChipSize,
                             state = if (wrongLetter == choice.display) ChoiceState.WRONG else ChoiceState.IDLE,
+                            enabled = feedback is AnswerFeedback.None && !pendingPraise,
                             onClick = { onPick(choice) }
                         )
                     }

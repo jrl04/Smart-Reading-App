@@ -74,6 +74,8 @@ fun BlendReadScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> U
     }
 
     fun onPick(choice: BlendWord) {
+        // Blocks a second pick while the previous one's feedback/audio is still resolving.
+        if (feedback !is AnswerFeedback.None || pendingPraise) return
         // Every card speaks its own word on tap, whether or not it's the right answer --
         // lets the child explore/hear all the choices, not just the one they land on.
         audio.playWord(choice.word, rate = 0.9f)

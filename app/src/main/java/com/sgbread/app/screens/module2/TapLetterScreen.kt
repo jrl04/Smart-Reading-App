@@ -117,6 +117,7 @@ fun TapLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> U
     LaunchedEffect(Unit) { instructions() }
 
     fun evaluate(letter: Char, soundLetter: Char) {
+        if (feedback !is AnswerFeedback.None) return
         if (letter == soundLetter) {
             audio.playSfx(Sfx.CORRECT)
             matched = matched + letter

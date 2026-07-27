@@ -96,7 +96,7 @@ fun LetterHuntScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> 
     }
 
     fun evaluate(cardId: Int) {
-        if (lockInput) return
+        if (lockInput || feedback is AnswerFeedback.Incorrect) return
         val card = cards.firstOrNull { it.id == cardId } ?: return
         if (card.isTarget) {
             lockInput = true
@@ -172,7 +172,7 @@ fun LetterHuntScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> 
                             state = dropState,
                             candidateKeys = cards.map { it.id }.toSet(),
                             hitRadiusPx = hitRadiusPx,
-                            locked = lockInput,
+                            locked = lockInput || feedback is AnswerFeedback.Incorrect,
                             onDrop = { id -> evaluate(id) }
                         )
                 ) {

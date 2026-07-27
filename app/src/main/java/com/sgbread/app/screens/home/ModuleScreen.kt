@@ -15,7 +15,6 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -28,11 +27,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sgbread.app.R
 import com.sgbread.app.audio.AudioManager
-import com.sgbread.app.data.FarmIconKey
 import com.sgbread.app.data.ModuleInfo
 import com.sgbread.app.ui.components.ArtworkHotspot
 import com.sgbread.app.ui.components.ArtworkHotspotOverlay
-import com.sgbread.app.ui.components.FarmTile
+import com.sgbread.app.ui.components.StopAudioOnDispose
 import com.sgbread.app.ui.theme.SgbReadTheme
 import com.sgbread.app.ui.theme.CreamWhite
 import com.sgbread.app.ui.theme.TextBrown
@@ -50,8 +48,9 @@ private val MODE_2_HOTSPOTS = listOf(
 )
 
 private val MODE_3_HOTSPOTS = listOf(
-    ArtworkHotspot("missing_letter", "Open Fill in the Letter", 160f, 820f, 780f, 1225f),
-    ArtworkHotspot("blend_read", "Open Blend and Read", 165f, 1225f, 780f, 1565f)
+    ArtworkHotspot("picture_word_match_cvc", "Open Match the Picture and Word", 145f, 690f, 795f, 985f),
+    ArtworkHotspot("missing_letter", "Open Fill in the Letter", 145f, 995f, 795f, 1270f),
+    ArtworkHotspot("blend_read", "Open Blend and Read", 145f, 1280f, 795f, 1515f)
 )
 
 private val MODE_4_HOTSPOTS = listOf(
@@ -72,9 +71,7 @@ fun ModuleScreen(
     LaunchedEffect(module.id) {
         audio.replaceWithRecordedPrompt(module.title)
     }
-    DisposableEffect(audio, module.id) {
-        onDispose { audio.stopPlayback() }
-    }
+    StopAudioOnDispose(audio)
 
     ModuleScreenContent(
         module = module,
@@ -119,21 +116,6 @@ private fun ModuleScreenContent(
             enabled = selectorsEnabled,
             onSelected = onActivitySelected
         )
-
-        // Module 3's artwork only has room baked in for its original two activities;
-        // the new third activity gets a small Compose-drawn tile in the blank sky/field
-        // area above the two cards instead of requiring new artwork.
-        if (module.number == 3) {
-            FarmTile(
-                icon = FarmIconKey.CAT,
-                title = "Match the Picture and Word",
-                onClick = { if (selectorsEnabled) onActivitySelected("picture_word_match_cvc") },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(top = 100.dp)
-            )
-        }
 
         IconButton(
             onClick = onBack,

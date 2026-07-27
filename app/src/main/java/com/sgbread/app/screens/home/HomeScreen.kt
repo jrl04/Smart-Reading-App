@@ -21,7 +21,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -38,6 +37,7 @@ import com.sgbread.app.R
 import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.ui.components.ArtworkHotspot
 import com.sgbread.app.ui.components.ArtworkHotspotOverlay
+import com.sgbread.app.ui.components.StopAudioOnDispose
 import com.sgbread.app.ui.theme.SgbReadTheme
 import com.sgbread.app.ui.theme.CreamWhite
 import com.sgbread.app.ui.theme.SunYellow
@@ -60,9 +60,7 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         audio.replaceWithRawResource(R.raw.intro, key = "home-intro-autoplay")
     }
-    DisposableEffect(audio) {
-        onDispose { audio.stopPlayback() }
-    }
+    StopAudioOnDispose(audio)
 
     HomeScreenContent(
         selectorsEnabled = !isAudioPlaying,

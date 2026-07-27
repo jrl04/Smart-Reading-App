@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.data.ModuleInfo
 import com.sgbread.app.data.Modules
 import com.sgbread.app.progress.ProgressViewModel
@@ -50,6 +51,7 @@ private const val MIN_BAR_FRACTION = 0.05f
 @Composable
 fun ProfileScreen(
     progressViewModel: ProgressViewModel,
+    audio: AudioManager,
     onBack: () -> Unit
 ) {
     val progress by progressViewModel.state.collectAsStateWithLifecycle()
@@ -57,7 +59,7 @@ fun ProfileScreen(
 
     // The app is landscape-locked, so the sidebar (summary + reset) sits beside the
     // chart rather than above it -- stacking them would starve the bars of height.
-    ActivityScaffold(title = "Profile", onBack = onBack, onReplayInstructions = null) { padding ->
+    ActivityScaffold(title = "Profile", onBack = onBack, onReplayInstructions = null, audio = audio) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val metrics = activityLayoutMetrics(maxWidth, maxHeight)
             val compactProfile = maxWidth < 620.dp

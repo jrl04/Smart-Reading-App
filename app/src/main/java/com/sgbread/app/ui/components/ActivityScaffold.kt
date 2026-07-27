@@ -21,7 +21,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,9 +52,7 @@ fun ActivityScaffold(
     val isAudioPlaying by audio?.isPlaying?.collectAsStateWithLifecycle()
         ?: androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
 
-    DisposableEffect(audio) {
-        onDispose { audio?.stopPlayback() }
-    }
+    StopAudioOnDispose(audio)
 
     // FarmBackground fills the true screen edge-to-edge; CenterAlignedTopAppBar already
     // insets its own content from the status bar/cutout by default (TopAppBarDefaults.windowInsets),

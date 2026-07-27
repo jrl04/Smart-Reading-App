@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -317,7 +318,15 @@ fun TraceLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val metrics = activityLayoutMetrics(maxWidth, maxHeight)
-            val canvasBoxSize = if (metrics.compactWidth || metrics.compactHeight) 130.dp else 170.dp
+            // Two canvases sit side by side in one Row, so their combined width (plus the
+            // Row's spacing) must fit inside the screen's content width even at the common
+            // 360dp reference width -- 170dp x2 + spacing overflows there, so a mid-tier
+            // size is needed between the compact and full sizes.
+            val canvasBoxSize = when {
+                metrics.compactWidth || metrics.compactHeight -> 130.dp
+                maxWidth < 400.dp -> 145.dp
+                else -> 170.dp
+            }
             ResponsiveColumn(
                 metrics = metrics,
                 modifier = Modifier.padding(padding),
@@ -339,7 +348,10 @@ fun TraceLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(if (metrics.compactWidth) 12.dp else 20.dp, Alignment.CenterHorizontally)
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    // weight(1f) bounds each half to a fixed share of the row's width, so
+                    // neither the canvas nor its Clear/Check buttons can push the other
+                    // column (or the whole row) past the screen edge.
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("Uppercase", style = MaterialTheme.typography.labelMedium)
                         TraceCanvas(
                             glyph = upperGlyph,
@@ -357,22 +369,34 @@ fun TraceLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
                             onCheckIncomplete = { audio.playSfx(Sfx.TAP) },
                             canvasBoxSize = canvasBoxSize
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { upperClearSignal += 1 }, enabled = !upperDone) {
+                        // Stacked, not side by side: each button then gets the whole
+                        // column's width to itself, so it can never be squeezed narrower
+                        // than its own text -- two buttons sharing a ~150dp-wide half was
+                        // forcing "Check" to wrap one letter per line.
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { upperClearSignal += 1 },
+                                enabled = !upperDone,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
                                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text(" Clear", style = MaterialTheme.typography.labelMedium)
+                                Text(" Clear", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = { upperCheckSignal += 1 },
                                 enabled = !upperDone,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RiceGreenDark)
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RiceGreenDark),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text(" Check", style = MaterialTheme.typography.labelMedium)
+                                Text(" Check", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                         }
                     }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("Lowercase", style = MaterialTheme.typography.labelMedium)
                         TraceCanvas(
                             glyph = lowerGlyph,
@@ -390,18 +414,26 @@ fun TraceLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
                             onCheckIncomplete = { audio.playSfx(Sfx.TAP) },
                             canvasBoxSize = canvasBoxSize
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { lowerClearSignal += 1 }, enabled = !lowerDone) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { lowerClearSignal += 1 },
+                                enabled = !lowerDone,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
                                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text(" Clear", style = MaterialTheme.typography.labelMedium)
+                                Text(" Clear", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = { lowerCheckSignal += 1 },
                                 enabled = !lowerDone,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RiceGreenDark)
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RiceGreenDark),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text(" Check", style = MaterialTheme.typography.labelMedium)
+                                Text(" Check", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                         }
                     }

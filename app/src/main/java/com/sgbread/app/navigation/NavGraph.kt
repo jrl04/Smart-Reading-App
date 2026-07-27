@@ -50,6 +50,7 @@ fun SgbNavGraph(
         composable(Routes.PROFILE) {
             ProfileScreen(
                 progressViewModel = progressViewModel,
+                audio = audio,
                 onBack = { navController.popBackStack() }
             )
         }

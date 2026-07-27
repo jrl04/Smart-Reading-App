@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.sgbread.app.data.Modules
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "sgb_read_progress")
@@ -31,21 +32,31 @@ data class ProgressState(
     }
 }
 
-/** Persists which activities a child has completed so the farm keeps growing between sessions. */
+/**
+ * Persists which activities a child has completed so the farm keeps growing between
+ * sessions. Every DataStore call is defensive: a read/write failure (corrupted file, full
+ * disk, etc.) degrades to "no progress yet" or a silently-skipped write rather than crashing
+ * the app in front of a child -- there is nothing more technical-error-looking than a system
+ * crash dialog.
+ */
 class ProgressRepository(private val context: Context) {
 
-    val progress: Flow<ProgressState> = context.dataStore.data.map { prefs ->
-        ProgressState(prefs[COMPLETED_ACTIVITIES_KEY] ?: emptySet())
-    }
+    val progress: Flow<ProgressState> = context.dataStore.data
+        .map { prefs -> ProgressState(prefs[COMPLETED_ACTIVITIES_KEY] ?: emptySet()) }
+        .catch { emit(ProgressState()) }
 
     suspend fun markActivityComplete(activityId: String) {
-        context.dataStore.edit { prefs ->
-            val current = prefs[COMPLETED_ACTIVITIES_KEY] ?: emptySet()
-            prefs[COMPLETED_ACTIVITIES_KEY] = current + activityId
+        runCatching {
+            context.dataStore.edit { prefs ->
+                val current = prefs[COMPLETED_ACTIVITIES_KEY] ?: emptySet()
+                prefs[COMPLETED_ACTIVITIES_KEY] = current + activityId
+            }
         }
     }
 
     suspend fun resetProgress() {
-        context.dataStore.edit { prefs -> prefs[COMPLETED_ACTIVITIES_KEY] = emptySet() }
+        runCatching {
+            context.dataStore.edit { prefs -> prefs[COMPLETED_ACTIVITIES_KEY] = emptySet() }
+        }
     }
 }

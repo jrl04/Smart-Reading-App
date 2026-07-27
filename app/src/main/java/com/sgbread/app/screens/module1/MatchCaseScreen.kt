@@ -90,6 +90,9 @@ fun MatchCaseScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> U
     LaunchedEffect(Unit) { instructions() }
 
     fun evaluate(upper: Char, lower: Char) {
+        // Blocks a second pair from being evaluated while the previous pair's correct/wrong
+        // feedback (and its audio) is still playing out.
+        if (feedback !is AnswerFeedback.None) return
         val base = upper.uppercaseChar()
         if (base == lower.uppercaseChar()) {
             audio.playSfx(Sfx.CORRECT)

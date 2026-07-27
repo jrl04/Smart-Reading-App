@@ -119,6 +119,7 @@ fun PictureWordMatchScreen(
     }
 
     fun onPick(word: String) {
+        if (feedback !is AnswerFeedback.None || pendingPraise) return
         if (word == round.word) {
             revealedCorrect = true
             // Correct-answer confirmation: the digraph's sound (if any), then the whole word.
