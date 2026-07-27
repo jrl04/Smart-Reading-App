@@ -4,6 +4,11 @@ import com.sgbread.app.R
 
 val ALPHABET: List<Char> = ('A'..'Z').toList()
 
+/** True consonant/vowel digraphs (two letters, one sound) used across every Module 4
+ * activity -- excludes plain CVC endings and consonant blends that also live in
+ * [LettersBank.patternWords]. */
+val DIGRAPH_PATTERNS = setOf("CH", "SH", "TH", "WH", "CK", "EE", "EA", "AI", "OA", "OW")
+
 /** One letter paired with a picture word that starts with its sound, for the Phonics module. */
 data class PhonicsItem(val letter: Char, val word: String, val image: Int)
 

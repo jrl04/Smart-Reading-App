@@ -373,6 +373,20 @@ class AudioManager private constructor(context: Context) {
         enqueue(requests, debounce = false)
     }
 
+    /** Plays a true blended digraph phoneme recording if one has been supplied (for
+     * example res/raw/digraph_ch.mp3), falling back to [playPatternSound]'s letter-by-letter
+     * spelling when no such recording exists yet. Upgrades automatically the moment a
+     * matching digraph_<pattern>.mp3 is added -- no code change needed. */
+    fun playDigraphSound(pattern: String) {
+        val resourceName = "digraph_${pattern.lowercase(Locale.US)}"
+        val resourceId = appContext.resources.getIdentifier(resourceName, "raw", appContext.packageName)
+        if (resourceId != 0) {
+            enqueue(listOf(PlaybackRequest.Recorded(resourceId, "raw:$resourceName")), debounce = false)
+        } else {
+            playPatternSound(pattern)
+        }
+    }
+
     private fun resolvePrompt(
         text: String,
         rate: Float = 1f,

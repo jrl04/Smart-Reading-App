@@ -2,7 +2,6 @@ package com.sgbread.app.screens.module3
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
@@ -24,14 +22,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.audio.Sfx
@@ -41,15 +37,24 @@ import com.sgbread.app.ui.components.ActivityCompleteOverlay
 import com.sgbread.app.ui.components.ActivityScaffold
 import com.sgbread.app.ui.components.AnswerFeedback
 import com.sgbread.app.ui.components.ChoiceState
+import com.sgbread.app.ui.components.DraggableItem
+import com.sgbread.app.ui.components.DropTargetAnchor
 import com.sgbread.app.ui.components.LetterChip
 import com.sgbread.app.ui.components.TwoPaneActivityBody
 import com.sgbread.app.ui.components.activityLayoutMetrics
+import com.sgbread.app.ui.components.dropBasketGestures
+import com.sgbread.app.ui.components.rememberDropBasketState
 import com.sgbread.app.ui.icons.FarmIcon
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
 
 private const val DROP_HIT_RADIUS_DP = 44
 
+/**
+ * Complete the Word: a three-letter word is shown with either its first or last letter
+ * blanked out (alternating every round), a picture as a hint, and two letter choices to
+ * drag or tap into the blank. Only beginning/ending sounds are ever missing -- never the
+ * middle -- per the beginner CVC word introduction.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> Unit) {
@@ -61,21 +66,18 @@ fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
     var filledLetter by remember { mutableStateOf<Char?>(null) }
     var finished by remember { mutableStateOf(false) }
 
-    var draggingLetter by remember { mutableStateOf<Char?>(null) }
-    var dragOffset by remember { mutableStateOf(Offset.Zero) }
-    var isHoveringBlank by remember { mutableStateOf(false) }
-    val chipPositions = remember(roundIndex) { mutableMapOf<Char, Offset>() }
-    var blankCenter by remember { mutableStateOf<Offset?>(null) }
-    var blankRadius by remember { mutableStateOf(0f) }
-    var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-
     val round = rounds[roundIndex]
-    val blankIndex = remember(roundIndex) { round.word.indices.random() }
+    // Alternates beginning (even rounds) and ending (odd rounds) blanks, per the spec --
+    // never the middle letter.
+    val blankIndex = if (roundIndex % 2 == 0) 0 else round.word.length - 1
     val missingLetter = round.word[blankIndex]
     val choices = remember(roundIndex) {
         val distractors = ('a'..'z').filter { it != missingLetter }.shuffled().take(1)
         (distractors + missingLetter).shuffled()
     }
+
+    val dropState = rememberDropBasketState<Char>(roundIndex)
+    var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     fun speakPrompt() = audio.playWord(round.word, rate = 0.85f)
 
@@ -85,6 +87,8 @@ fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
         filledLetter = null
         if (!hasIntroduced) {
             hasIntroduced = true
+            // "Which letter is missing?" has a matching recording (which_letter_is_missing.mp3);
+            // the on-screen instruction text below uses the spec's fuller wording instead.
             audio.playRecordedPrompt("Which letter is missing?")
             delay(900)
         }
@@ -94,11 +98,15 @@ fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
     fun onPick(letter: Char) {
         if (letter == missingLetter) {
             filledLetter = letter
+            dropState.reset()
             audio.playSfx(Sfx.CORRECT)
+            // Phonics sounds first, then the whole blended word, per the spec.
+            audio.playLettersThenWord(round.word)
             feedback = AnswerFeedback.Correct(Praise.randomCorrect())
         } else {
             audio.playSfx(Sfx.INCORRECT)
             wrongLetter = letter
+            dropState.reset()
             feedback = AnswerFeedback.Incorrect(Praise.randomEncouragement())
         }
     }
@@ -106,7 +114,7 @@ fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
     LaunchedEffect(feedback) {
         val current = feedback
         if (current is AnswerFeedback.Correct) {
-            delay(1100)
+            delay(1600)
             feedback = AnswerFeedback.None
             if (roundIndex == rounds.lastIndex) {
                 audio.playSfx(Sfx.HARVEST)
@@ -121,7 +129,7 @@ fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
     }
 
     ActivityScaffold(
-        title = "Supply the Missing Letter",
+        title = "Complete the Word",
         onBack = onBack,
         onReplayInstructions = { speakPrompt() },
         feedback = feedback,
@@ -129,6 +137,8 @@ fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val metrics = activityLayoutMetrics(maxWidth, maxHeight)
+            val density = LocalDensity.current
+            val hitRadiusPx = with(density) { maxOf(DROP_HIT_RADIUS_DP.dp.toPx(), metrics.chipSize.toPx() * 0.85f) }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -149,48 +159,14 @@ fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
                     modifier = Modifier
                         .fillMaxSize()
                         .onGloballyPositioned { containerCoords = it }
-                        .pointerInput(roundIndex, metrics.chipSize) {
-                            val hitRadius = maxOf(DROP_HIT_RADIUS_DP.dp.toPx(), metrics.chipSize.toPx() * 0.85f)
-                            detectDragGestures(
-                                onDragStart = { offset ->
-                                    if (filledLetter != null) return@detectDragGestures
-                                    val nearest = chipPositions.entries.minByOrNull { (_, pos) -> (pos - offset).getDistance() }
-                                    if (nearest != null && (nearest.value - offset).getDistance() < hitRadius) {
-                                        draggingLetter = nearest.key
-                                        dragOffset = Offset.Zero
-                                        audio.playLetterSound(nearest.key)
-                                    }
-                                },
-                                onDrag = { _, dragAmount ->
-                                    if (draggingLetter != null) {
-                                        dragOffset += dragAmount
-                                        val start = chipPositions[draggingLetter]
-                                        val center = blankCenter
-                                        if (start != null && center != null) {
-                                            isHoveringBlank = (start + dragOffset - center).getDistance() < blankRadius
-                                        }
-                                    }
-                                },
-                                onDragEnd = {
-                                    val letter = draggingLetter
-                                    val start = letter?.let { chipPositions[it] }
-                                    val center = blankCenter
-                                    isHoveringBlank = false
-                                    if (letter != null && start != null && center != null &&
-                                        (start + dragOffset - center).getDistance() < blankRadius
-                                    ) {
-                                        onPick(letter)
-                                    }
-                                    draggingLetter = null
-                                    dragOffset = Offset.Zero
-                                },
-                                onDragCancel = {
-                                    draggingLetter = null
-                                    dragOffset = Offset.Zero
-                                    isHoveringBlank = false
-                                }
-                            )
-                        }
+                        .dropBasketGestures(
+                            state = dropState,
+                            candidateKeys = choices.toSet(),
+                            hitRadiusPx = hitRadiusPx,
+                            locked = filledLetter != null,
+                            onPickup = { c -> audio.playLetterSound(c) },
+                            onDrop = { c -> onPick(c) }
+                        )
                 ) {
                     TwoPaneActivityBody(
                         metrics = metrics,
@@ -221,23 +197,22 @@ fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
                             ) {
                                 round.word.forEachIndexed { i, c ->
                                     if (i == blankIndex) {
-                                        LetterChip(
-                                            letter = filledLetter ?: ' ',
-                                            size = metrics.chipSize,
-                                            state = when {
-                                                filledLetter != null -> ChoiceState.CORRECT
-                                                isHoveringBlank -> ChoiceState.SELECTED
-                                                else -> ChoiceState.IDLE
-                                            },
-                                            modifier = Modifier
-                                                .padding(3.dp)
-                                                .onGloballyPositioned { coords ->
-                                                    val container = containerCoords ?: return@onGloballyPositioned
-                                                    val center = Offset(coords.size.width / 2f, coords.size.height / 2f)
-                                                    blankCenter = container.localPositionOf(coords, center)
-                                                    blankRadius = coords.size.width / 2f * 1.4f
+                                        DropTargetAnchor(
+                                            state = dropState,
+                                            containerCoords = containerCoords,
+                                            radiusMultiplier = 1.4f,
+                                            modifier = Modifier.padding(3.dp)
+                                        ) {
+                                            LetterChip(
+                                                letter = filledLetter ?: ' ',
+                                                size = metrics.chipSize,
+                                                state = when {
+                                                    filledLetter != null -> ChoiceState.CORRECT
+                                                    dropState.isHoveringTarget -> ChoiceState.SELECTED
+                                                    else -> ChoiceState.IDLE
                                                 }
-                                        )
+                                            )
+                                        }
                                     } else {
                                         LetterChip(letter = c, size = metrics.chipSize, modifier = Modifier.padding(3.dp))
                                     }
@@ -246,7 +221,7 @@ fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
                         },
                         choices = {
                             Text(
-                                "Drag the missing letter into the blank",
+                                "Choose the missing beginning or ending letter",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(bottom = metrics.spacing)
@@ -257,30 +232,18 @@ fun MissingLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
                                 verticalArrangement = Arrangement.spacedBy(metrics.gridSpacing)
                             ) {
                                 choices.forEach { c ->
-                                    val isDragging = draggingLetter == c
-                                    LetterChip(
-                                        letter = c,
-                                        size = metrics.choiceChipSize,
-                                        state = when {
-                                            isDragging -> ChoiceState.SELECTED
-                                            wrongLetter == c -> ChoiceState.WRONG
-                                            else -> ChoiceState.IDLE
-                                        },
-                                        modifier = Modifier
-                                            .onGloballyPositioned { coords ->
-                                                if (c == draggingLetter) return@onGloballyPositioned
-                                                val container = containerCoords ?: return@onGloballyPositioned
-                                                val center = Offset(coords.size.width / 2f, coords.size.height / 2f)
-                                                chipPositions[c] = container.localPositionOf(coords, center)
-                                            }
-                                            .then(
-                                                if (isDragging) {
-                                                    Modifier.offset { IntOffset(dragOffset.x.roundToInt(), dragOffset.y.roundToInt()) }
-                                                } else {
-                                                    Modifier
-                                                }
-                                            )
-                                    )
+                                    DraggableItem(key = c, state = dropState, containerCoords = containerCoords) {
+                                        LetterChip(
+                                            letter = c,
+                                            size = metrics.choiceChipSize,
+                                            state = when {
+                                                dropState.draggingKey == c -> ChoiceState.SELECTED
+                                                wrongLetter == c -> ChoiceState.WRONG
+                                                else -> ChoiceState.IDLE
+                                            },
+                                            onClick = { onPick(c) }
+                                        )
+                                    }
                                 }
                             }
                         }

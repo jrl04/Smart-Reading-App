@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.sgbread.app.data.FarmIconKey
 import com.sgbread.app.ui.icons.FarmIcon
@@ -53,7 +54,7 @@ import com.sgbread.app.ui.theme.TextBrown
 
 enum class ChoiceState { IDLE, SELECTED, CORRECT, WRONG }
 
-private fun ChoiceState.borderColor(): Color = when (this) {
+fun ChoiceState.borderColor(): Color = when (this) {
     ChoiceState.IDLE -> Color(0x33000000)
     ChoiceState.SELECTED -> SunOrange
     ChoiceState.CORRECT -> CorrectGreen
@@ -155,6 +156,35 @@ fun LetterChip(
                 color = TextBrown
             )
         }
+    }
+}
+
+/** A large tappable chip showing a short text pattern (e.g. a digraph like "ch"), styled
+ * identically to [LetterChip] but sized to fit more than one character. */
+@Composable
+fun PatternChip(
+    pattern: String,
+    state: ChoiceState = ChoiceState.IDLE,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    size: androidx.compose.ui.unit.Dp = 64.dp,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .background(CreamWhite, RoundedCornerShape(14.dp))
+            .border(3.dp, state.borderColor(), RoundedCornerShape(14.dp))
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            pattern.lowercase(),
+            style = MaterialTheme.typography.headlineMedium,
+            fontSize = (size.value * 0.34f).sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = TextBrown
+        )
     }
 }
 

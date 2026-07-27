@@ -19,8 +19,9 @@ import com.sgbread.app.screens.module2.LetterHuntScreen
 import com.sgbread.app.screens.module2.TapLetterScreen
 import com.sgbread.app.screens.module3.BlendReadScreen
 import com.sgbread.app.screens.module3.MissingLetterScreen
-import com.sgbread.app.screens.module4.DigraphBuildScreen
+import com.sgbread.app.screens.module3.PictureWordMatchScreen as CvcPictureWordMatchScreen
 import com.sgbread.app.screens.module4.DigraphHuntScreen
+import com.sgbread.app.screens.module4.DigraphSoundsScreen
 import com.sgbread.app.screens.module4.PictureWordMatchScreen
 
 object Routes {
@@ -94,10 +95,13 @@ fun SgbNavGraph(
         composable("blend_read") {
             BlendReadScreen(audio, onComplete = { progressViewModel.completeActivity("m3a3"); navController.popBackStack() }, onBack = { navController.popBackStack() })
         }
+        composable("picture_word_match_cvc") {
+            CvcPictureWordMatchScreen(audio, onComplete = { progressViewModel.completeActivity("m3a1"); navController.popBackStack() }, onBack = { navController.popBackStack() })
+        }
 
         // Module 4: Digraphs
         composable("digraph_build") {
-            DigraphBuildScreen(audio, onComplete = { progressViewModel.completeActivity("m4a1"); navController.popBackStack() }, onBack = { navController.popBackStack() })
+            DigraphSoundsScreen(audio, onComplete = { progressViewModel.completeActivity("m4a1"); navController.popBackStack() }, onBack = { navController.popBackStack() })
         }
         composable("picture_word_match") {
             PictureWordMatchScreen(audio, onComplete = { progressViewModel.completeActivity("m4a2"); navController.popBackStack() }, onBack = { navController.popBackStack() })

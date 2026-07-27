@@ -1,11 +1,11 @@
 package com.sgbread.app.screens.module2
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,7 +17,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -31,75 +32,61 @@ import com.sgbread.app.data.Praise
 import com.sgbread.app.ui.components.ActivityCompleteOverlay
 import com.sgbread.app.ui.components.ActivityScaffold
 import com.sgbread.app.ui.components.AnswerFeedback
+import com.sgbread.app.ui.components.BasketDropTarget
 import com.sgbread.app.ui.components.ChoiceState
+import com.sgbread.app.ui.components.DraggableItem
+import com.sgbread.app.ui.components.DropTargetAnchor
 import com.sgbread.app.ui.components.LetterChip
+import com.sgbread.app.ui.components.ScatteredChoiceArea
 import com.sgbread.app.ui.components.activityLayoutMetrics
+import com.sgbread.app.ui.components.dropBasketGestures
+import com.sgbread.app.ui.components.rememberDropBasketState
 import com.sgbread.app.ui.theme.SgbReadTheme
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
-private data class HuntCell(val letter: Char, val isTarget: Boolean, var found: Boolean = false)
+/** A single scattered card: the one correct match for the round's target sound, or a
+ * distractor letter with a clearly different sound. [id] is a stable per-round identity. */
+private data class HuntCard(val id: Int, val letter: Char, val isTarget: Boolean)
 
-// At most this many letters appear on screen at once; the child must clear TARGET_COUNT
-// of them (the rest are distractors) to pass the round.
-private const val ON_SCREEN_COUNT = 7
-private const val TARGET_COUNT = 5
-private const val M2_SCALE = 1.25f
+private const val CARDS_PER_ROUND = 5
 
-private fun buildLetters(target: Char): List<HuntCell> {
-    val distractors = ALPHABET.filter { it != target }
-    val targetCells = List(TARGET_COUNT) { HuntCell(target, true) }
-    val fillerCells = List(ON_SCREEN_COUNT - TARGET_COUNT) { HuntCell(distractors.random(), false) }
-    return (targetCells + fillerCells).shuffled()
+private fun buildCards(target: Char): List<HuntCard> {
+    val targetForm = if (Random.nextBoolean()) target.uppercaseChar() else target.lowercaseChar()
+    val distractorLetters = ALPHABET.filter { it != target.uppercaseChar() }.shuffled().take(CARDS_PER_ROUND - 1)
+    val distractorForms = distractorLetters.map { if (Random.nextBoolean()) it.uppercaseChar() else it.lowercaseChar() }
+    val cards = (listOf(targetForm to true) + distractorForms.map { it to false })
+        .mapIndexed { index, (letter, isTarget) -> HuntCard(index, letter, isTarget) }
+    return cards.shuffled()
 }
 
-/** Random, non-overlapping positions (top-left corners, in px) for [count] chips of
- * [chipPx] within a [boundsWidthPx] x [boundsHeightPx] area. Rejection-sampled against
- * already-placed chips so letters never stack on top of each other or clip off-screen;
- * falls back to whatever the last attempt found if a spot never opens up. */
-private fun scatterPositions(
-    count: Int,
-    boundsWidthPx: Float,
-    boundsHeightPx: Float,
-    chipPx: Float,
-    seed: Int
-): List<Offset> {
-    val random = Random(seed)
-    val maxX = (boundsWidthPx - chipPx).coerceAtLeast(0f)
-    val maxY = (boundsHeightPx - chipPx).coerceAtLeast(0f)
-    val minDistance = chipPx * 1.15f
-    val positions = mutableListOf<Offset>()
-    repeat(count) {
-        var candidate = Offset(random.nextFloat() * maxX, random.nextFloat() * maxY)
-        var attempts = 0
-        while (attempts < 40 && positions.any { (it - candidate).getDistance() < minDistance }) {
-            candidate = Offset(random.nextFloat() * maxX, random.nextFloat() * maxY)
-            attempts++
-        }
-        positions.add(candidate)
-    }
-    return positions
-}
-
+/**
+ * Find the Sound (Phonics Hunt): a phonics sound plays, five letter cards are scattered
+ * around the activity area, and the child taps or drags the one that makes that sound
+ * into the basket. Same scattered-choice design as "Find the Letter" in Module 1.
+ */
 @Composable
 fun LetterHuntScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> Unit) {
     // Freshly shuffled each time the screen is entered, not just once per app launch.
     val huntRounds = remember { LettersBank.phonicsItems.shuffled().take(10) }
     var roundIndex by remember { mutableStateOf(0) }
-    var letters by remember(roundIndex) { mutableStateOf(buildLetters(huntRounds[roundIndex].letter)) }
+    var cards by remember(roundIndex) { mutableStateOf(buildCards(huntRounds[roundIndex].letter)) }
     var feedback by remember { mutableStateOf<AnswerFeedback>(AnswerFeedback.None) }
-    var pendingPraise by remember { mutableStateOf(false) }
+    var lockInput by remember { mutableStateOf(false) }
+    var lastWrongId by remember { mutableStateOf<Int?>(null) }
     var finished by remember { mutableStateOf(false) }
 
     val round = huntRounds[roundIndex]
     val target = round.letter
-    val foundCount = letters.count { it.isTarget && it.found }
 
-    // Phonics sound then the word, in sequence, so the child hunts by sound rather than by name.
-    fun speakPrompt() = audio.speakLetterThenWord(target, round.word, rate = 0.9f)
+    val dropState = rememberDropBasketState<Int>(roundIndex)
+    var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    fun speakPrompt() = audio.playLetterSound(target)
 
     var hasIntroduced by remember { mutableStateOf(false) }
     LaunchedEffect(roundIndex) {
+        lastWrongId = null
         if (!hasIntroduced) {
             hasIntroduced = true
             audio.playRecordedPrompt("Lets search the letter in the farm!")
@@ -108,45 +95,44 @@ fun LetterHuntScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> 
         speakPrompt()
     }
 
-    fun onCellTap(index: Int) {
-        val cell = letters[index]
-        if (cell.found) return
-        if (cell.isTarget) {
+    fun evaluate(cardId: Int) {
+        if (lockInput) return
+        val card = cards.firstOrNull { it.id == cardId } ?: return
+        if (card.isTarget) {
+            lockInput = true
             audio.playSfx(Sfx.CORRECT)
-            letters = letters.toMutableList().also { it[index] = it[index].copy(found = true) }
-            if (foundCount + 1 == TARGET_COUNT) {
-                audio.speakLetterThenWord(target, round.word) // "A is for ant"
-                pendingPraise = true
-            }
-        } else {
-            audio.playSfx(Sfx.TAP)
-        }
-    }
-
-    LaunchedEffect(pendingPraise) {
-        if (pendingPraise) {
-            delay(1500)
-            audio.playSfx(Sfx.CORRECT)
+            dropState.reset()
+            audio.playWord(round.word, rate = 0.9f)
             feedback = AnswerFeedback.Correct(Praise.randomCorrect())
-            pendingPraise = false
+        } else {
+            audio.playSfx(Sfx.INCORRECT)
+            lastWrongId = cardId
+            feedback = AnswerFeedback.Incorrect(Praise.randomEncouragement())
+            dropState.reset()
         }
     }
 
     LaunchedEffect(feedback) {
-        if (feedback is AnswerFeedback.Correct) {
-            delay(1200)
+        val current = feedback
+        if (current is AnswerFeedback.Correct) {
+            delay(1400)
             feedback = AnswerFeedback.None
+            lockInput = false
             if (roundIndex == huntRounds.lastIndex) {
                 audio.playSfx(Sfx.HARVEST)
                 finished = true
             } else {
                 roundIndex += 1
             }
+        } else if (current is AnswerFeedback.Incorrect) {
+            delay(900)
+            feedback = AnswerFeedback.None
+            lastWrongId = null
         }
     }
 
     ActivityScaffold(
-        title = "Letter Hunt",
+        title = "Find the Sound",
         onBack = onBack,
         onReplayInstructions = { speakPrompt() },
         feedback = feedback,
@@ -154,7 +140,11 @@ fun LetterHuntScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> 
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val metrics = activityLayoutMetrics(maxWidth, maxHeight)
-            val chipSize = metrics.chipSize * M2_SCALE
+            val density = LocalDensity.current
+            val cardSize = metrics.chipSize
+            val basketSize = if (metrics.compactWidth || metrics.compactHeight) 110.dp else 140.dp
+            val hitRadiusPx = with(density) { maxOf(48.dp.toPx(), cardSize.toPx() * 0.9f) }
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -167,35 +157,59 @@ fun LetterHuntScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> 
                     style = if (metrics.compactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    "Find every \"$target\" ($foundCount / $TARGET_COUNT)",
+                    "Listen and find the letter that makes the sound",
                     style = if (metrics.compactHeight) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(vertical = metrics.spacing)
                 )
-                BoxWithConstraints(
+
+                Box(
                     modifier = Modifier
+                        .weight(1f)
                         .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .fillMaxSize()
+                        .onGloballyPositioned { containerCoords = it }
+                        .dropBasketGestures(
+                            state = dropState,
+                            candidateKeys = cards.map { it.id }.toSet(),
+                            hitRadiusPx = hitRadiusPx,
+                            locked = lockInput,
+                            onDrop = { id -> evaluate(id) }
+                        )
                 ) {
-                    val density = LocalDensity.current
-                    val chipPx = with(density) { chipSize.toPx() }
-                    val widthPx = with(density) { maxWidth.toPx() }
-                    val heightPx = with(density) { maxHeight.toPx() }
-                    val positions = remember(roundIndex, widthPx, heightPx, chipPx) {
-                        scatterPositions(letters.size, widthPx, heightPx, chipPx, seed = roundIndex)
+                    ScatteredChoiceArea(
+                        count = cards.size,
+                        itemSize = cardSize,
+                        seed = roundIndex,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxSize()
+                            .padding(bottom = basketSize + 24.dp)
+                    ) { index ->
+                        val card = cards[index]
+                        DraggableItem(key = card.id, state = dropState, containerCoords = containerCoords) {
+                            LetterChip(
+                                letter = card.letter,
+                                size = cardSize,
+                                state = when {
+                                    card.isTarget && feedback is AnswerFeedback.Correct -> ChoiceState.CORRECT
+                                    dropState.draggingKey == card.id -> ChoiceState.SELECTED
+                                    lastWrongId == card.id -> ChoiceState.WRONG
+                                    else -> ChoiceState.IDLE
+                                },
+                                enabled = !lockInput,
+                                onClick = { evaluate(card.id) }
+                            )
+                        }
                     }
-                    letters.forEachIndexed { i, cell ->
-                        val pos = positions.getOrElse(i) { Offset.Zero }
-                        val offsetX = with(density) { pos.x.toDp() }
-                        val offsetY = with(density) { pos.y.toDp() }
-                        LetterChip(
-                            letter = cell.letter,
-                            size = chipSize,
-                            state = if (cell.found) ChoiceState.CORRECT else ChoiceState.IDLE,
-                            enabled = !cell.found,
-                            onClick = { onCellTap(i) },
-                            modifier = Modifier.offset(x = offsetX, y = offsetY)
+
+                    DropTargetAnchor(
+                        state = dropState,
+                        containerCoords = containerCoords,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
+                    ) {
+                        BasketDropTarget(
+                            state = if (dropState.isHoveringTarget) ChoiceState.SELECTED else ChoiceState.IDLE,
+                            size = basketSize
                         )
                     }
                 }

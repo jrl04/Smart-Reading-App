@@ -24,9 +24,16 @@ import com.sgbread.app.ui.icons.FarmIcon
 import com.sgbread.app.ui.theme.CreamWhite
 import com.sgbread.app.ui.theme.RiceGreenDark
 
-/** Full-screen "you finished the activity" celebration, shown once all questions are answered. */
+/** Full-screen "you finished the activity" celebration, shown once all questions are answered.
+ * [title] and [message] default to the original praise/generic-completion text so every
+ * existing call site keeps working unchanged; pass them to customize per activity. */
 @Composable
-fun ActivityCompleteOverlay(onContinue: () -> Unit, modifier: Modifier = Modifier) {
+fun ActivityCompleteOverlay(
+    onContinue: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String = Praise.randomCorrect(),
+    message: String = "You finished the activity!"
+) {
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -43,13 +50,13 @@ fun ActivityCompleteOverlay(onContinue: () -> Unit, modifier: Modifier = Modifie
         ) {
             FarmIcon(FarmIconKey.SPROUT_HARVEST, modifier = Modifier.size(96.dp), background = null)
             AutoSizeText(
-                Praise.randomCorrect(),
+                title,
                 style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
                 maxLines = 1,
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
             )
             Text(
-                "You finished the activity!",
+                message,
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.padding(top = 4.dp, bottom = 20.dp)
             )

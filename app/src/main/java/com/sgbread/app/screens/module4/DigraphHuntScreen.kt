@@ -1,18 +1,12 @@
 package com.sgbread.app.screens.module4
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,84 +17,93 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.audio.Sfx
-import com.sgbread.app.data.LettersBank
+import com.sgbread.app.data.DIGRAPH_PATTERNS
 import com.sgbread.app.data.Praise
 import com.sgbread.app.ui.components.ActivityCompleteOverlay
 import com.sgbread.app.ui.components.ActivityScaffold
 import com.sgbread.app.ui.components.AnswerFeedback
+import com.sgbread.app.ui.components.BasketDropTarget
 import com.sgbread.app.ui.components.ChoiceState
-import com.sgbread.app.ui.components.PictureChoiceCard
-import com.sgbread.app.ui.components.ResponsiveColumn
+import com.sgbread.app.ui.components.DraggableItem
+import com.sgbread.app.ui.components.DropTargetAnchor
+import com.sgbread.app.ui.components.PatternChip
+import com.sgbread.app.ui.components.ScatteredChoiceArea
 import com.sgbread.app.ui.components.activityLayoutMetrics
-import com.sgbread.app.ui.theme.CreamWhite
-import com.sgbread.app.ui.theme.RiceGreenDark
+import com.sgbread.app.ui.components.dropBasketGestures
+import com.sgbread.app.ui.components.rememberDropBasketState
 import com.sgbread.app.ui.theme.SgbReadTheme
 import kotlinx.coroutines.delay
 
-private val huntWords = LettersBank.patternWords.distinctBy { it.word }
+/** A single scattered digraph card: the round's correct match, or a distractor pattern. */
+private data class HuntCard(val id: Int, val pattern: String, val isTarget: Boolean)
+
+private const val CARDS_PER_ROUND = 5
+
+private fun buildCards(target: String): List<HuntCard> {
+    val distractors = DIGRAPH_PATTERNS.filter { it != target }.shuffled().take(CARDS_PER_ROUND - 1)
+    val cards = (listOf(target to true) + distractors.map { it to false })
+        .mapIndexed { index, (pattern, isTarget) -> HuntCard(index, pattern, isTarget) }
+    return cards.shuffled()
+}
 
 /**
- * One target word at a time: the child sees/hears the target digraph, then picks the
- * matching word from two large picture choices (1 correct + 1 distractor).
+ * Find the Digraph (Digraph Hunt): a digraph sound plays, five digraph cards are scattered
+ * around the activity area, and the child taps or drags the one that matches into the
+ * basket -- same scattered-choice design as the Letter and Phonics hunts.
  */
 @Composable
 fun DigraphHuntScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> Unit) {
-    // Every pattern in the bank is fair game now that a round only needs one matching
-    // word (not "find all"); freshly shuffled each time the screen is entered.
-    val huntPatterns = remember { huntWords.map { it.pattern }.distinct().shuffled().take(10) }
+    // Freshly shuffled each time the screen is entered, not just once per app launch.
+    val huntRounds = remember { DIGRAPH_PATTERNS.shuffled().take(8) }
     var roundIndex by remember { mutableStateOf(0) }
+    var cards by remember(roundIndex) { mutableStateOf(buildCards(huntRounds[roundIndex])) }
     var feedback by remember { mutableStateOf<AnswerFeedback>(AnswerFeedback.None) }
-    var wrongWord by remember { mutableStateOf<String?>(null) }
-    var pendingPraise by remember { mutableStateOf(false) }
+    var lockInput by remember { mutableStateOf(false) }
+    var lastWrongId by remember { mutableStateOf<Int?>(null) }
     var finished by remember { mutableStateOf(false) }
 
-    val targetPattern = huntPatterns[roundIndex]
-    val target = remember(roundIndex) { huntWords.filter { it.pattern == targetPattern }.random() }
-    val choices = remember(roundIndex) {
-        val distractors = huntWords.filter { it.pattern != targetPattern }.shuffled().take(1)
-        (distractors + target).shuffled()
-    }
+    val target = huntRounds[roundIndex]
+    val dropState = rememberDropBasketState<Int>(roundIndex)
+    var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    fun speakPrompt() = audio.playPatternSound(targetPattern)
+    fun speakPrompt() = audio.playDigraphSound(target)
     LaunchedEffect(roundIndex) {
-        wrongWord = null
+        lastWrongId = null
         speakPrompt()
     }
 
-    fun onPick(word: String) {
-        if (word == target.word) {
-            audio.playWord(target.word, rate = 0.9f)
-            pendingPraise = true
+    fun evaluate(cardId: Int) {
+        if (lockInput) return
+        val card = cards.firstOrNull { it.id == cardId } ?: return
+        if (card.isTarget) {
+            lockInput = true
+            audio.playSfx(Sfx.CORRECT)
+            dropState.reset()
+            feedback = AnswerFeedback.Correct(Praise.randomCorrect())
         } else {
             audio.playSfx(Sfx.INCORRECT)
-            wrongWord = word
+            lastWrongId = cardId
             feedback = AnswerFeedback.Incorrect(Praise.randomEncouragement())
-        }
-    }
-
-    LaunchedEffect(pendingPraise) {
-        if (pendingPraise) {
-            delay(900)
-            audio.playSfx(Sfx.CORRECT)
-            feedback = AnswerFeedback.Correct(Praise.randomCorrect())
-            pendingPraise = false
+            dropState.reset()
         }
     }
 
     LaunchedEffect(feedback) {
         val current = feedback
         if (current is AnswerFeedback.Correct) {
-            delay(1200)
+            delay(1400)
             feedback = AnswerFeedback.None
-            if (roundIndex == huntPatterns.lastIndex) {
+            lockInput = false
+            if (roundIndex == huntRounds.lastIndex) {
                 audio.playSfx(Sfx.HARVEST)
                 finished = true
             } else {
@@ -109,7 +112,7 @@ fun DigraphHuntScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
         } else if (current is AnswerFeedback.Incorrect) {
             delay(900)
             feedback = AnswerFeedback.None
-            wrongWord = null
+            lastWrongId = null
         }
     }
 
@@ -122,68 +125,79 @@ fun DigraphHuntScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val metrics = activityLayoutMetrics(maxWidth, maxHeight)
-            ResponsiveColumn(metrics = metrics, modifier = Modifier.padding(padding)) {
-                Text("Round ${roundIndex + 1} of ${huntPatterns.size}", style = MaterialTheme.typography.bodyMedium)
+            val density = LocalDensity.current
+            val cardSize = metrics.chipSize
+            val basketSize = if (metrics.compactWidth || metrics.compactHeight) 110.dp else 140.dp
+            val hitRadiusPx = with(density) { maxOf(48.dp.toPx(), cardSize.toPx() * 0.9f) }
 
-                @Composable
-                fun QuestionPane() {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(metrics.spacing)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(if (metrics.compactHeight) 82.dp else 96.dp)
-                                .background(CreamWhite, RoundedCornerShape(22.dp))
-                                .border(4.dp, RiceGreenDark, RoundedCornerShape(22.dp))
-                                .clickable { audio.playPatternSound(targetPattern) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                targetPattern,
-                                fontSize = if (metrics.compactHeight) 34.sp else 40.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = RiceGreenDark
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(horizontal = metrics.horizontalPadding, vertical = metrics.verticalPadding),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    "Round ${roundIndex + 1} of ${huntRounds.size}",
+                    style = if (metrics.compactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    "Listen and find the digraph that makes the sound",
+                    style = if (metrics.compactHeight) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(vertical = metrics.spacing)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .onGloballyPositioned { containerCoords = it }
+                        .dropBasketGestures(
+                            state = dropState,
+                            candidateKeys = cards.map { it.id }.toSet(),
+                            hitRadiusPx = hitRadiusPx,
+                            locked = lockInput,
+                            onDrop = { id -> evaluate(id) }
+                        )
+                ) {
+                    ScatteredChoiceArea(
+                        count = cards.size,
+                        itemSize = cardSize,
+                        seed = roundIndex,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxSize()
+                            .padding(bottom = basketSize + 24.dp)
+                    ) { index ->
+                        val card = cards[index]
+                        DraggableItem(key = card.id, state = dropState, containerCoords = containerCoords) {
+                            PatternChip(
+                                pattern = card.pattern,
+                                size = cardSize,
+                                state = when {
+                                    card.isTarget && feedback is AnswerFeedback.Correct -> ChoiceState.CORRECT
+                                    dropState.draggingKey == card.id -> ChoiceState.SELECTED
+                                    lastWrongId == card.id -> ChoiceState.WRONG
+                                    else -> ChoiceState.IDLE
+                                },
+                                enabled = !lockInput,
+                                onClick = { evaluate(card.id) }
                             )
                         }
-                        Text(
-                            "Find the word with \"$targetPattern\"",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
+                    }
+
+                    DropTargetAnchor(
+                        state = dropState,
+                        containerCoords = containerCoords,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
+                    ) {
+                        BasketDropTarget(
+                            state = if (dropState.isHoveringTarget) ChoiceState.SELECTED else ChoiceState.IDLE,
+                            size = basketSize
                         )
                     }
                 }
-
-                @Composable
-                fun ChoicesPane() {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(metrics.gridSpacing),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        choices.forEach { w ->
-                            PictureChoiceCard(
-                                icon = w.icon,
-                                image = w.image,
-                                label = null,
-                                imageSize = metrics.choiceImageSize,
-                                state = when {
-                                    w.word == target.word && feedback is AnswerFeedback.Correct -> ChoiceState.CORRECT
-                                    wrongWord == w.word -> ChoiceState.WRONG
-                                    else -> ChoiceState.IDLE
-                                },
-                                enabled = feedback is AnswerFeedback.None,
-                                onClick = { onPick(w.word) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
-                // Question/prompt on top, choices below -- portrait-only, top-to-bottom flow.
-                QuestionPane()
-                ChoicesPane()
             }
         }
 

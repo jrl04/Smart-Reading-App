@@ -34,6 +34,7 @@ import com.sgbread.app.ui.components.AnswerFeedback
 import com.sgbread.app.ui.components.ChoiceState
 import com.sgbread.app.ui.components.LetterChip
 import com.sgbread.app.ui.components.PictureChoiceCard
+import com.sgbread.app.ui.components.ProgressDots
 import com.sgbread.app.ui.components.TwoPaneActivityBody
 import com.sgbread.app.ui.components.activityLayoutMetrics
 import com.sgbread.app.ui.theme.SgbReadTheme
@@ -54,6 +55,8 @@ fun BlendReadScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> U
     val choices = remember(roundIndex) {
         (listOf(round) + LettersBank.blendWords.filter { it.word != round.word }.shuffled().take(1)).shuffled()
     }
+    // One dot per letter, filled in as each is tapped -- reset fresh every round.
+    var tappedIndices by remember(roundIndex) { mutableStateOf(setOf<Int>()) }
 
     fun speakPrompt() {
         audio.playLettersThenWord(round.word, rate = 0.8f)
@@ -140,14 +143,23 @@ fun BlendReadScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> U
                             horizontalArrangement = Arrangement.spacedBy(metrics.gridSpacing, Alignment.CenterHorizontally),
                             verticalArrangement = Arrangement.spacedBy(metrics.gridSpacing)
                         ) {
-                            round.word.forEach { c ->
+                            round.word.forEachIndexed { i, c ->
                                 LetterChip(
                                     letter = c,
                                     size = metrics.chipSize,
-                                    onClick = { audio.speakLetterThenWord(c, round.word, rate = 0.85f) }
+                                    state = if (i in tappedIndices) ChoiceState.CORRECT else ChoiceState.IDLE,
+                                    onClick = {
+                                        tappedIndices = tappedIndices + i
+                                        audio.speakLetterThenWord(c, round.word, rate = 0.85f)
+                                    }
                                 )
                             }
                         }
+                        ProgressDots(
+                            total = round.word.length,
+                            filled = tappedIndices.size,
+                            modifier = Modifier.padding(top = metrics.gridSpacing)
+                        )
                     },
                     choices = {
                         Row(

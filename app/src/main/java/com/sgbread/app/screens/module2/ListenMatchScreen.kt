@@ -6,14 +6,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,10 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.audio.Sfx
 import com.sgbread.app.data.LettersBank
@@ -37,18 +36,27 @@ import com.sgbread.app.ui.components.ActivityCompleteOverlay
 import com.sgbread.app.ui.components.ActivityScaffold
 import com.sgbread.app.ui.components.AnswerFeedback
 import com.sgbread.app.ui.components.ChoiceState
-import com.sgbread.app.ui.components.PictureChoiceCard
+import com.sgbread.app.ui.components.LetterChip
 import com.sgbread.app.ui.components.ResponsiveColumn
-import com.sgbread.app.ui.components.TwoPaneActivityBody
 import com.sgbread.app.ui.components.activityLayoutMetrics
 import com.sgbread.app.ui.theme.CreamWhite
 import com.sgbread.app.ui.theme.RiceGreenDark
 import com.sgbread.app.ui.theme.SgbReadTheme
+import com.sgbread.app.util.rememberChoicesAvoidingRepeat
 import kotlinx.coroutines.delay
+import kotlin.random.Random
 
-// Module 2 uses larger touch targets/text than the shared activity defaults.
-private const val M2_SCALE = 1.25f
+/** A letter choice as actually shown on screen: [display] is the case (upper or lower)
+ * randomly chosen for this round, [baseLetter] is always the uppercase form used for
+ * correctness checks (matching [com.sgbread.app.data.PhonicsItem.letter]'s convention). */
+private data class LetterChoice(val display: Char, val baseLetter: Char)
 
+private const val CHOICE_COUNT = 5
+
+/**
+ * Listen and Match the Sound (Phonics Sounds): a phonics sound plays, and the child taps
+ * the letter that makes it -- no letter is shown up front, so the child must go by ear.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ListenMatchScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> Unit) {
@@ -56,29 +64,37 @@ fun ListenMatchScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
     val rounds = remember { LettersBank.phonicsItems.shuffled().take(10) }
     var roundIndex by remember { mutableStateOf(0) }
     var feedback by remember { mutableStateOf<AnswerFeedback>(AnswerFeedback.None) }
-    var wrongPick by remember { mutableStateOf<Int?>(null) }
+    var wrongLetter by remember { mutableStateOf<Char?>(null) }
     var pendingPraise by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
 
     val round = rounds[roundIndex]
-    val choices = remember(roundIndex) {
-        (listOf(round) + LettersBank.phonicsItems.filter { it != round }.shuffled().take(1)).shuffled()
+    val roundChoices = remember(roundIndex) {
+        val distractorLetters = LettersBank.phonicsItems
+            .filter { it.letter != round.letter }
+            .shuffled()
+            .take(CHOICE_COUNT - 1)
+            .map { it.letter }
+        (listOf(round.letter) + distractorLetters).map { base ->
+            LetterChoice(display = if (Random.nextBoolean()) base.uppercaseChar() else base.lowercaseChar(), baseLetter = base)
+        }
     }
+    val correctChoice = roundChoices.first { it.baseLetter == round.letter }
+    val choices = rememberChoicesAvoidingRepeat(roundIndex, roundChoices, correctChoice)
 
-    fun speakPrompt() = audio.speakThenLetterSound("Listen.", round.letter, rate = 0.85f)
+    fun speakPrompt() = audio.playLetterSound(round.letter)
     LaunchedEffect(roundIndex) {
-        wrongPick = null
+        wrongLetter = null
         speakPrompt()
     }
 
-    fun onPick(index: Int) {
-        val picked = choices[index]
-        if (picked.letter == round.letter) {
+    fun onPick(choice: LetterChoice) {
+        if (choice.baseLetter == round.letter) {
             audio.playWord(round.word, rate = 0.9f)
             pendingPraise = true
         } else {
             audio.playSfx(Sfx.INCORRECT)
-            wrongPick = index
+            wrongLetter = choice.display
             feedback = AnswerFeedback.Incorrect(Praise.randomEncouragement())
         }
     }
@@ -110,7 +126,7 @@ fun ListenMatchScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
     }
 
     ActivityScaffold(
-        title = "Listen and Match",
+        title = "Listen and Match the Sound",
         onBack = onBack,
         onReplayInstructions = { speakPrompt() },
         feedback = feedback,
@@ -129,51 +145,41 @@ fun ListenMatchScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
                     style = if (metrics.compactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    "Tap the letter to hear it, then pick its picture",
+                    "Listen to the sound, then tap the matching letter",
                     style = if (metrics.compactHeight) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = if (metrics.compactHeight) 2.dp else metrics.spacing)
                 )
-                TwoPaneActivityBody(
-                    metrics = metrics,
-                    modifier = Modifier.weight(1f),
-                    question = {
-                        Box(
-                            modifier = Modifier
-                                .size((if (metrics.compactHeight) 100.dp else 130.dp) * M2_SCALE)
-                                .background(CreamWhite, RoundedCornerShape(28.dp))
-                                .border(4.dp, RiceGreenDark, RoundedCornerShape(28.dp))
-                                .clickable { audio.playLetterSound(round.letter) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                round.letter.uppercaseChar().toString(),
-                                fontSize = ((if (metrics.compactHeight) 48f else 72f) * M2_SCALE).sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = RiceGreenDark
-                            )
-                        }
 
-                    },
-                    choices = {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gridSpacing),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            choices.forEachIndexed { i, item ->
-                                PictureChoiceCard(
-                                    image = item.image,
-                                    label = null,
-                                    imageSize = metrics.choiceImageSize,
-                                    state = if (wrongPick == i) ChoiceState.WRONG else ChoiceState.IDLE,
-                                    onClick = { onPick(i) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
+                Box(
+                    modifier = Modifier
+                        .size(if (metrics.compactHeight) 88.dp else 110.dp)
+                        .background(CreamWhite, CircleShape)
+                        .border(4.dp, RiceGreenDark, CircleShape)
+                        .clickable { speakPrompt() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Play the sound",
+                        tint = RiceGreenDark,
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = metrics.spacing),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gridSpacing, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gridSpacing)
+                ) {
+                    choices.forEach { choice ->
+                        LetterChip(
+                            letter = choice.display,
+                            size = metrics.choiceChipSize,
+                            state = if (wrongLetter == choice.display) ChoiceState.WRONG else ChoiceState.IDLE,
+                            onClick = { onPick(choice) }
+                        )
                     }
-                )
+                }
             }
         }
 

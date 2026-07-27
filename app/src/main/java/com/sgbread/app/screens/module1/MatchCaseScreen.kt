@@ -50,8 +50,8 @@ import kotlinx.coroutines.delay
 
 private const val UPPER_PREFIX = "U:"
 private const val LOWER_PREFIX = "L:"
-private const val PAIRS_PER_ROUND = 2
-private const val ROUND_COUNT = 5
+private const val PAIRS_PER_ROUND = 5
+private const val ROUND_COUNT = 4
 
 /**
  * Match Upper & Lowercase: the child drags a line from a capital letter to
@@ -130,7 +130,7 @@ fun MatchCaseScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> U
     }
 
     ActivityScaffold(
-        title = "Match Upper & Lowercase",
+        title = "Match the Letters",
         onBack = onBack,
         onReplayInstructions = { instructions() },
         feedback = feedback,
@@ -154,7 +154,7 @@ fun MatchCaseScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> U
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("Draw a line to connect each pair", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 4.dp))
+                Text("Match the uppercase letter with its lowercase letter", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 4.dp))
                 Text(
                     "Round ${roundIndex + 1} of ${rounds.size}",
                     style = MaterialTheme.typography.labelMedium,

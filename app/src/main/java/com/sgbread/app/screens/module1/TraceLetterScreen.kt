@@ -1,5 +1,6 @@
 package com.sgbread.app.screens.module1
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.scaleIn
@@ -12,23 +13,31 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
@@ -46,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.sgbread.app.audio.AudioManager
@@ -59,11 +69,12 @@ import com.sgbread.app.ui.theme.CreamWhite
 import com.sgbread.app.ui.theme.RiceGreenDark
 import com.sgbread.app.ui.theme.SgbReadTheme
 import com.sgbread.app.ui.theme.SoilBrown
+import com.sgbread.app.ui.theme.TextBrown
 import kotlinx.coroutines.delay
 
 private const val SAMPLE_GRID = 18
 // Requires most of the glyph's interior to be covered (not just a rough scribble)
-// before the trace counts as complete and the word is revealed.
+// before the trace counts as complete.
 private const val COMPLETION_THRESHOLD = 0.9f
 private const val LETTER_POPUP_MS = 1900L
 
@@ -109,23 +120,146 @@ private fun buildGlyphMask(glyph: Char, width: Float, height: Float): GlyphMask?
     )
 }
 
+/**
+ * One traceable practice box for a single glyph (either the upper or lower form). Tracks
+ * its own ink/coverage independently so the uppercase and lowercase boxes never interfere
+ * with each other. Completion can be reached either automatically (coverage crosses the
+ * threshold mid-stroke) or via the external Check button ([checkSignal]); the external
+ * Clear button ([clearSignal]) wipes this box's ink without affecting the other one.
+ */
+@Composable
+private fun TraceCanvas(
+    glyph: Char,
+    stateKey: Any?,
+    done: Boolean,
+    clearSignal: Int,
+    checkSignal: Int,
+    onFirstTouch: () -> Unit,
+    onCompleted: () -> Unit,
+    onCheckIncomplete: () -> Unit,
+    canvasBoxSize: Dp,
+    modifier: Modifier = Modifier
+) {
+    var strokes by remember(stateKey) { mutableStateOf(listOf<List<Offset>>()) }
+    var currentStroke by remember(stateKey) { mutableStateOf(listOf<Offset>()) }
+    var canvasSize by remember(stateKey) { mutableStateOf(IntSize.Zero) }
+
+    LaunchedEffect(clearSignal) {
+        if (clearSignal > 0) {
+            strokes = emptyList()
+            currentStroke = emptyList()
+        }
+    }
+
+    val glyphMask = remember(stateKey, canvasSize) {
+        buildGlyphMask(glyph, canvasSize.width.toFloat(), canvasSize.height.toFloat())
+    }
+    val revealed = remember(glyphMask, clearSignal) {
+        mutableStateListOf<Boolean>().apply { repeat(glyphMask?.samplePoints?.size ?: 0) { add(false) } }
+    }
+
+    fun coverage(): Float {
+        val mask = glyphMask ?: return 0f
+        if (mask.samplePoints.isEmpty()) return 0f
+        return revealed.count { it } / mask.samplePoints.size.toFloat()
+    }
+
+    LaunchedEffect(checkSignal) {
+        if (checkSignal > 0 && !done) {
+            if (coverage() >= COMPLETION_THRESHOLD) onCompleted() else onCheckIncomplete()
+        }
+    }
+
+    Canvas(
+        modifier = modifier
+            .size(canvasBoxSize)
+            .onSizeChanged { canvasSize = it }
+            .pointerInput(stateKey, canvasSize) {
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        if (strokes.isEmpty() && currentStroke.isEmpty()) onFirstTouch()
+                        currentStroke = listOf(offset)
+                    },
+                    onDrag = { change, _ ->
+                        val point = change.position
+                        currentStroke = currentStroke + point
+                        val mask = glyphMask
+                        if (mask != null && !done && mask.samplePoints.isNotEmpty()) {
+                            var newlyRevealed = false
+                            for (i in mask.samplePoints.indices) {
+                                if (!revealed[i] && (mask.samplePoints[i] - point).getDistance() < mask.revealRadius) {
+                                    revealed[i] = true
+                                    newlyRevealed = true
+                                }
+                            }
+                            if (newlyRevealed && coverage() >= COMPLETION_THRESHOLD) {
+                                onCompleted()
+                            }
+                        }
+                    },
+                    onDragEnd = {
+                        if (currentStroke.isNotEmpty()) {
+                            strokes = strokes + listOf(currentStroke)
+                            currentStroke = emptyList()
+                        }
+                    },
+                    onDragCancel = {
+                        if (currentStroke.isNotEmpty()) {
+                            strokes = strokes + listOf(currentStroke)
+                            currentStroke = emptyList()
+                        }
+                    }
+                )
+            }
+    ) {
+        drawRoundRect(CreamWhite, cornerRadius = CornerRadius(20f, 20f))
+        val mask = glyphMask
+        val nativeCanvas = drawContext.canvas.nativeCanvas
+        val guidePaint = Paint().asFrameworkPaint().apply {
+            isAntiAlias = true
+            textSize = size.minDimension * 0.7f
+            color = android.graphics.Color.argb(70, 74, 52, 35)
+            textAlign = android.graphics.Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+        nativeCanvas.drawText(glyph.toString(), size.width / 2f, size.height * 0.72f, guidePaint)
+        if (mask != null) {
+            clipPath(mask.outline) {
+                (strokes + listOf(currentStroke)).forEach { stroke ->
+                    if (stroke.size > 1) {
+                        val revealPath = Path().apply {
+                            moveTo(stroke.first().x, stroke.first().y)
+                            stroke.drop(1).forEach { lineTo(it.x, it.y) }
+                        }
+                        drawPath(
+                            revealPath,
+                            RiceGreenDark,
+                            style = Stroke(width = mask.brushWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun TraceLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> Unit) {
     // Freshly shuffled each time the screen is entered, so replays don't always start on A-F.
     val traceLetters = remember { LettersBank.phonicsItems.shuffled().take(10) }
-    var stepIndex by remember { mutableStateOf(0) } // 0..(letters.size*2 - 1)
-    // Finished strokes plus the one currently being drawn, kept separate so lifting a
-    // finger between strokes (e.g. the crossbar of "A") doesn't erase earlier ink.
-    var strokes by remember { mutableStateOf(listOf<List<Offset>>()) }
-    var currentStroke by remember { mutableStateOf(listOf<Offset>()) }
-    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var letterIndex by remember { mutableStateOf(0) }
+    var upperDone by remember { mutableStateOf(false) }
+    var lowerDone by remember { mutableStateOf(false) }
+    var upperClearSignal by remember { mutableIntStateOf(0) }
+    var lowerClearSignal by remember { mutableIntStateOf(0) }
+    var upperCheckSignal by remember { mutableIntStateOf(0) }
+    var lowerCheckSignal by remember { mutableIntStateOf(0) }
     var letterPopupVisible by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
 
-    val totalSteps = traceLetters.size * 2
-    val item = traceLetters[stepIndex / 2]
-    val isUpper = stepIndex % 2 == 0
-    val glyph = if (isUpper) item.letter.uppercaseChar() else item.letter.lowercaseChar()
+    val item = traceLetters[letterIndex]
+    val upperGlyph = item.letter.uppercaseChar()
+    val lowerGlyph = item.letter.lowercaseChar()
 
     // Manual replay gives the recorded letter name without revealing the reward word.
     fun speakCurrent() {
@@ -137,40 +271,40 @@ fun TraceLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
         audio.speakLetterNameThenWord(item.letter, item.word, rate = 0.85f)
     }
 
-    // Rebuilt whenever the letter or canvas size changes; supplies both the touch-hit
-    // region (samplePoints) and the clip outline used to paint the color reveal.
-    val glyphMask = remember(stepIndex, canvasSize) {
-        buildGlyphMask(glyph, canvasSize.width.toFloat(), canvasSize.height.toFloat())
-    }
-    val revealed = remember(glyphMask) {
-        mutableStateListOf<Boolean>().apply { repeat(glyphMask?.samplePoints?.size ?: 0) { add(false) } }
-    }
-
     var hasIntroduced by remember { mutableStateOf(false) }
 
-    LaunchedEffect(stepIndex) {
-        strokes = emptyList()
-        currentStroke = emptyList()
+    LaunchedEffect(letterIndex) {
+        upperDone = false
+        lowerDone = false
         letterPopupVisible = false
         if (!hasIntroduced) {
             hasIntroduced = true
             audio.playRecordedPrompt("Trace Letter!")
             delay(900)
         }
-        // Only the letter's name is given up front — the word is revealed after
-        // the child finishes tracing, so it doesn't give the answer away early.
+        // Only the letter's name is given up front -- the word is revealed after both
+        // forms are traced, so it doesn't give the answer away early.
         audio.playLetterName(item.letter)
+    }
+
+    // Advance only once BOTH the uppercase and lowercase forms have been traced.
+    LaunchedEffect(upperDone, lowerDone) {
+        if (upperDone && lowerDone && !letterPopupVisible) {
+            audio.playSfx(Sfx.CORRECT)
+            speakCompletion()
+            letterPopupVisible = true
+        }
     }
 
     LaunchedEffect(letterPopupVisible) {
         if (letterPopupVisible) {
             delay(LETTER_POPUP_MS)
             letterPopupVisible = false
-            if (stepIndex == totalSteps - 1) {
+            if (letterIndex == traceLetters.lastIndex) {
                 audio.playSfx(Sfx.HARVEST)
                 finished = true
             } else {
-                stepIndex += 1
+                letterIndex += 1
             }
         }
     }
@@ -183,132 +317,128 @@ fun TraceLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val metrics = activityLayoutMetrics(maxWidth, maxHeight)
+            val canvasBoxSize = if (metrics.compactWidth || metrics.compactHeight) 130.dp else 170.dp
             ResponsiveColumn(
                 metrics = metrics,
                 modifier = Modifier.padding(padding),
-                verticalArrangement = Arrangement.spacedBy(if (metrics.compactHeight) 2.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (metrics.compactHeight) 4.dp else 10.dp),
                 verticalPadding = if (metrics.compactHeight) 2.dp else 8.dp
             ) {
                 Text(
-                    "Letter ${stepIndex / 2 + 1} of ${traceLetters.size} — ${if (isUpper) "Uppercase" else "Lowercase"}",
-                    style = if (metrics.compactHeight) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(bottom = 0.dp)
+                    "Letter ${letterIndex + 1} of ${traceLetters.size}",
+                    style = if (metrics.compactHeight) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium
                 )
-                Box(
-                    modifier = Modifier
-                        .size(if (metrics.compactHeight) 210.dp else 320.dp)
-                        .padding(bottom = 0.dp)
+                Text(
+                    "${upperGlyph} ${lowerGlyph}",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TextBrown
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(if (metrics.compactWidth) 12.dp else 20.dp, Alignment.CenterHorizontally)
                 ) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .onSizeChanged { canvasSize = it }
-                        .pointerInput(stepIndex, canvasSize) {
-                            detectDragGestures(
-                                onDragStart = { offset ->
-                                    if (strokes.isEmpty() && currentStroke.isEmpty()) audio.playLetterName(item.letter)
-                                    currentStroke = listOf(offset)
-                                },
-                                onDrag = { change, _ ->
-                                    val point = change.position
-                                    currentStroke = currentStroke + point
-                                    val mask = glyphMask
-                                    if (mask != null && !letterPopupVisible && mask.samplePoints.isNotEmpty()) {
-                                        var newlyRevealed = false
-                                        for (i in mask.samplePoints.indices) {
-                                            if (!revealed[i] && (mask.samplePoints[i] - point).getDistance() < mask.revealRadius) {
-                                                revealed[i] = true
-                                                newlyRevealed = true
-                                            }
-                                        }
-                                        if (newlyRevealed) {
-                                            val coverage = revealed.count { it } / mask.samplePoints.size.toFloat()
-                                            if (coverage >= COMPLETION_THRESHOLD) {
-                                                audio.playSfx(Sfx.CORRECT)
-                                                speakCompletion()
-                                                letterPopupVisible = true
-                                            }
-                                        }
-                                    }
-                                },
-                                onDragEnd = {
-                                    if (currentStroke.isNotEmpty()) {
-                                        strokes = strokes + listOf(currentStroke)
-                                        currentStroke = emptyList()
-                                    }
-                                },
-                                onDragCancel = {
-                                    if (currentStroke.isNotEmpty()) {
-                                        strokes = strokes + listOf(currentStroke)
-                                        currentStroke = emptyList()
-                                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Uppercase", style = MaterialTheme.typography.labelMedium)
+                        TraceCanvas(
+                            glyph = upperGlyph,
+                            stateKey = letterIndex to "upper",
+                            done = upperDone,
+                            clearSignal = upperClearSignal,
+                            checkSignal = upperCheckSignal,
+                            onFirstTouch = { audio.playLetterName(item.letter) },
+                            onCompleted = {
+                                if (!upperDone) {
+                                    upperDone = true
+                                    audio.playSfx(Sfx.CORRECT)
                                 }
-                            )
+                            },
+                            onCheckIncomplete = { audio.playSfx(Sfx.TAP) },
+                            canvasBoxSize = canvasBoxSize
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = { upperClearSignal += 1 }, enabled = !upperDone) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(" Clear", style = MaterialTheme.typography.labelMedium)
+                            }
+                            OutlinedButton(
+                                onClick = { upperCheckSignal += 1 },
+                                enabled = !upperDone,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RiceGreenDark)
+                            ) {
+                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(" Check", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
-                ) {
-                    drawRoundRect(CreamWhite, cornerRadius = androidx.compose.ui.geometry.CornerRadius(24f, 24f))
-                    val mask = glyphMask
-                    val nativeCanvas = drawContext.canvas.nativeCanvas
-                    val guidePaint = Paint().asFrameworkPaint().apply {
-                        isAntiAlias = true
-                        textSize = size.minDimension * 0.7f
-                        color = android.graphics.Color.argb(70, 74, 52, 35)
-                        textAlign = android.graphics.Paint.Align.CENTER
-                        isFakeBoldText = true
                     }
-                    nativeCanvas.drawText(glyph.toString(), size.width / 2f, size.height * 0.72f, guidePaint)
-                    if (mask != null) {
-                        clipPath(mask.outline) {
-                            (strokes + listOf(currentStroke)).forEach { stroke ->
-                                if (stroke.size > 1) {
-                                    val revealPath = Path().apply {
-                                        moveTo(stroke.first().x, stroke.first().y)
-                                        stroke.drop(1).forEach { lineTo(it.x, it.y) }
-                                    }
-                                    drawPath(
-                                        revealPath,
-                                        RiceGreenDark,
-                                        style = Stroke(width = mask.brushWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Lowercase", style = MaterialTheme.typography.labelMedium)
+                        TraceCanvas(
+                            glyph = lowerGlyph,
+                            stateKey = letterIndex to "lower",
+                            done = lowerDone,
+                            clearSignal = lowerClearSignal,
+                            checkSignal = lowerCheckSignal,
+                            onFirstTouch = { audio.playLetterName(item.letter) },
+                            onCompleted = {
+                                if (!lowerDone) {
+                                    lowerDone = true
+                                    audio.playSfx(Sfx.CORRECT)
                                 }
+                            },
+                            onCheckIncomplete = { audio.playSfx(Sfx.TAP) },
+                            canvasBoxSize = canvasBoxSize
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = { lowerClearSignal += 1 }, enabled = !lowerDone) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(" Clear", style = MaterialTheme.typography.labelMedium)
+                            }
+                            OutlinedButton(
+                                onClick = { lowerCheckSignal += 1 },
+                                enabled = !lowerDone,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RiceGreenDark)
+                            ) {
+                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(" Check", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
                 }
+            }
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = letterPopupVisible,
-                    enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
-                    exit = scaleOut(),
-                    modifier = Modifier.matchParentSize()
+            AnimatedVisibility(
+                visible = letterPopupVisible,
+                enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
+                exit = scaleOut(),
+                modifier = Modifier.matchParentSize()
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(Color(0x99000000)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize().background(Color(0x99000000)),
-                        contentAlignment = Alignment.Center
+                    Column(
+                        modifier = Modifier
+                            .background(CreamWhite, RoundedCornerShape(28.dp))
+                            .padding(if (metrics.compactHeight) 16.dp else 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .background(CreamWhite, RoundedCornerShape(28.dp))
-                                .padding(if (metrics.compactHeight) 16.dp else 24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Image(
-                                painter = painterResource(item.image),
-                                contentDescription = item.word,
-                                modifier = Modifier.size(metrics.pictureSize),
-                                contentScale = ContentScale.Fit
-                            )
-                            Text(
-                                "\"${item.letter}\" is for \"${item.word}\"",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = SoilBrown,
-                                modifier = Modifier.padding(top = metrics.gridSpacing)
-                            )
-                        }
+                        Image(
+                            painter = painterResource(item.image),
+                            contentDescription = item.word,
+                            modifier = Modifier.size(metrics.pictureSize),
+                            contentScale = ContentScale.Fit
+                        )
+                        Text(
+                            "\"$upperGlyph $lowerGlyph\" is for \"${item.word}\"",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = SoilBrown,
+                            modifier = Modifier.padding(top = metrics.gridSpacing)
+                        )
                     }
                 }
-            }
             }
         }
 

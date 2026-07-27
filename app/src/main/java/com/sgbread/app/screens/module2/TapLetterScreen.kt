@@ -1,16 +1,25 @@
 package com.sgbread.app.screens.module2
 
-import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,147 +30,294 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.audio.Sfx
 import com.sgbread.app.data.LettersBank
 import com.sgbread.app.data.Praise
+import com.sgbread.app.data.PhonicsItem
 import com.sgbread.app.ui.components.ActivityCompleteOverlay
 import com.sgbread.app.ui.components.ActivityScaffold
 import com.sgbread.app.ui.components.AnswerFeedback
 import com.sgbread.app.ui.components.ChoiceState
 import com.sgbread.app.ui.components.LetterChip
-import com.sgbread.app.ui.components.TwoPaneActivityBody
+import com.sgbread.app.ui.components.PictureChoiceCard
 import com.sgbread.app.ui.components.activityLayoutMetrics
+import com.sgbread.app.ui.components.borderColor
+import com.sgbread.app.ui.theme.CreamWhite
 import com.sgbread.app.ui.theme.SgbReadTheme
+import com.sgbread.app.ui.theme.SunOrange
 import kotlinx.coroutines.delay
 
-// Module 2 uses larger touch targets/text than the shared activity defaults.
-private const val M2_SCALE = 1.25f
+private const val LETTER_PREFIX = "T:"
+private const val SOUND_PREFIX = "S:"
+private const val PAIRS_PER_ROUND = 5
+private const val ROUND_COUNT = 4
 
-@OptIn(ExperimentalLayoutApi::class)
+/** A tappable tile representing "this letter's sound" rather than the letter itself --
+ * visually matches [LetterChip]'s chrome so the two columns read as one consistent
+ * interaction pattern, but shows a speaker icon since the letter itself isn't revealed. */
+@Composable
+private fun SoundTile(
+    state: ChoiceState,
+    size: androidx.compose.ui.unit.Dp,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .background(CreamWhite, RoundedCornerShape(14.dp))
+            .border(3.dp, state.borderColor(), RoundedCornerShape(14.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Sound", modifier = Modifier.size(size * 0.45f))
+    }
+}
+
+/**
+ * Match the Letter and Sound (Phonics Match): the child drags a line from each letter to
+ * the sound tile that matches it, same drag-connect mechanic as Module 1's Match the
+ * Letters. Every audio cue here is the letter's phonetic sound, never its name.
+ */
 @Composable
 fun TapLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> Unit) {
-    // Freshly shuffled each time the screen is entered, not just once per app launch.
-    val rounds = remember { LettersBank.phonicsItems.shuffled().take(10) }
+    // Freshly shuffled each time the screen is entered, so replays don't always start on A-C.
+    val rounds = remember { LettersBank.phonicsItems.shuffled().take(PAIRS_PER_ROUND * ROUND_COUNT).chunked(PAIRS_PER_ROUND) }
     var roundIndex by remember { mutableStateOf(0) }
+    val matchTargets = rounds[roundIndex]
+    val letters = remember(roundIndex) { matchTargets.map { it.letter }.shuffled() }
+    val sounds = remember(roundIndex) { matchTargets.map { it.letter }.shuffled() }
+    val currentKeys = remember(roundIndex) {
+        (letters.map { "$LETTER_PREFIX$it" } + sounds.map { "$SOUND_PREFIX$it" }).toSet()
+    }
+
+    var matched by remember { mutableStateOf(setOf<Char>()) }
     var feedback by remember { mutableStateOf<AnswerFeedback>(AnswerFeedback.None) }
-    var wrongLetter by remember { mutableStateOf<Char?>(null) }
-    var pendingPraise by remember { mutableStateOf(false) }
+    var reveal by remember { mutableStateOf<PhonicsItem?>(null) }
     var finished by remember { mutableStateOf(false) }
+    var lastWrongPair by remember { mutableStateOf<Pair<Char, Char>?>(null) }
 
-    val round = rounds[roundIndex]
-    val choices = remember(roundIndex) {
-        (listOf(round.letter) + LettersBank.phonicsItems.filter { it != round }.map { it.letter }.shuffled().take(1)).shuffled()
-    }
+    var dragFromKey by remember { mutableStateOf<String?>(null) }
+    var dragCurrentPos by remember { mutableStateOf<Offset?>(null) }
+    val chipPositions = remember { mutableMapOf<String, Offset>() }
+    var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    fun speakPrompt() = audio.playWord(round.word, rate = 0.85f)
+    fun instructions() = audio.playRecordedPrompt("Tap a letter and match it with its sound.", rate = 0.9f)
+    LaunchedEffect(Unit) { instructions() }
 
-    var hasIntroduced by remember { mutableStateOf(false) }
-    LaunchedEffect(roundIndex) {
-        wrongLetter = null
-        if (!hasIntroduced) {
-            hasIntroduced = true
-            audio.playRecordedPrompt("What letter does this picture begin with?")
-            delay(900)
-        }
-        speakPrompt()
-    }
-
-    fun onPick(letter: Char) {
-        if (letter == round.letter) {
-            audio.playWord(round.word, rate = 0.9f)
-            pendingPraise = true
+    fun evaluate(letter: Char, soundLetter: Char) {
+        if (letter == soundLetter) {
+            audio.playSfx(Sfx.CORRECT)
+            matched = matched + letter
+            val item = matchTargets.first { it.letter == letter }
+            reveal = item
+            audio.speakLetterThenWord(item.letter, item.word)
+            feedback = AnswerFeedback.Correct(Praise.randomCorrect())
         } else {
             audio.playSfx(Sfx.INCORRECT)
-            wrongLetter = letter
-            feedback = AnswerFeedback.Incorrect(Praise.randomEncouragement())
-        }
-    }
-
-    LaunchedEffect(pendingPraise) {
-        if (pendingPraise) {
-            delay(900)
-            audio.playSfx(Sfx.CORRECT)
-            feedback = AnswerFeedback.Correct(Praise.randomCorrect())
-            pendingPraise = false
+            lastWrongPair = letter to soundLetter
+            feedback = AnswerFeedback.Incorrect("Try again!")
         }
     }
 
     LaunchedEffect(feedback) {
-        val current = feedback
-        if (current is AnswerFeedback.Correct) {
-            delay(1200)
+        if (feedback !is AnswerFeedback.None) {
+            delay(900)
             feedback = AnswerFeedback.None
-            if (roundIndex == rounds.lastIndex) {
-                audio.playSfx(Sfx.HARVEST)
-                finished = true
-            } else {
-                roundIndex += 1
+            lastWrongPair = null
+            if (matched.size == matchTargets.size) {
+                if (roundIndex == rounds.size - 1) {
+                    audio.playSfx(Sfx.HARVEST)
+                    finished = true
+                } else {
+                    roundIndex += 1
+                    matched = emptySet()
+                }
             }
-        } else if (current is AnswerFeedback.Incorrect) {
-            delay(1000)
-            feedback = AnswerFeedback.None
+        }
+    }
+
+    LaunchedEffect(reveal) {
+        if (reveal != null) {
+            delay(1400)
+            reveal = null
         }
     }
 
     ActivityScaffold(
-        title = "Tap the Letter",
+        title = "Match the Letter and Sound",
         onBack = onBack,
-        onReplayInstructions = { speakPrompt() },
+        onReplayInstructions = { instructions() },
         feedback = feedback,
         audio = audio
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val metrics = activityLayoutMetrics(maxWidth, maxHeight)
+            val reservedForHeader = if (metrics.compactHeight) 60.dp else 80.dp
+            val availableForChips = maxHeight - reservedForHeader
+            val maxChipHeight = ((availableForChips - metrics.spacing * (PAIRS_PER_ROUND - 1)) / PAIRS_PER_ROUND)
+                .coerceAtLeast(metrics.chipSize)
+            val bigChipSize = (metrics.chipSize * 1.7f).coerceIn(metrics.chipSize, maxChipHeight)
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(horizontal = metrics.horizontalPadding, vertical = metrics.verticalPadding),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("Round ${roundIndex + 1} of ${rounds.size}", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "What letter does this start with?",
-                    style = MaterialTheme.typography.headlineSmall,
+                    "Tap a letter and match it with its sound",
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = metrics.spacing)
+                    modifier = Modifier.padding(bottom = 4.dp)
                 )
-                TwoPaneActivityBody(
-                    metrics = metrics,
-                    modifier = Modifier.weight(1f),
-                    question = {
-                        Image(
-                            painter = painterResource(round.image),
-                            contentDescription = round.word,
-                            modifier = Modifier
-                                .size(metrics.largePictureSize * M2_SCALE)
-                                .clickable { audio.playWord(round.word, rate = 0.9f) },
-                            contentScale = ContentScale.Fit
-                        )
-                    },
-                    choices = {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gridSpacing),
-                            verticalAlignment = Alignment.CenterVertically
+                Text(
+                    "Round ${roundIndex + 1} of ${rounds.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(top = 4.dp)
+                        .onGloballyPositioned { containerCoords = it }
+                        .pointerInput(roundIndex, matched, bigChipSize) {
+                            val hitRadius = maxOf(42.dp.toPx(), bigChipSize.toPx() * 0.8f)
+
+                            fun closestUnmatched(prefix: String, near: Offset): Map.Entry<String, Offset>? =
+                                chipPositions.entries
+                                    .filter { (key, _) -> key.startsWith(prefix) && key in currentKeys && key.substring(2)[0] !in matched }
+                                    .minByOrNull { (_, pos) -> (pos - near).getDistance() }
+
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    val nearest = chipPositions.entries
+                                        .filter { (key, _) -> key in currentKeys && key.substring(2)[0] !in matched }
+                                        .minByOrNull { (_, pos) -> (pos - offset).getDistance() }
+                                    if (nearest != null && (nearest.value - offset).getDistance() < hitRadius) {
+                                        dragFromKey = nearest.key
+                                        dragCurrentPos = offset
+                                        audio.playLetterSound(nearest.key.substring(2)[0])
+                                    }
+                                },
+                                onDrag = { _, dragAmount ->
+                                    if (dragFromKey != null) {
+                                        dragCurrentPos = (dragCurrentPos ?: Offset.Zero) + dragAmount
+                                    }
+                                },
+                                onDragEnd = {
+                                    val fromKey = dragFromKey
+                                    val endPos = dragCurrentPos
+                                    if (fromKey != null && endPos != null) {
+                                        val fromIsLetter = fromKey.startsWith(LETTER_PREFIX)
+                                        val targetPrefix = if (fromIsLetter) SOUND_PREFIX else LETTER_PREFIX
+                                        val nearestTarget = closestUnmatched(targetPrefix, endPos)
+                                        if (nearestTarget != null && (nearestTarget.value - endPos).getDistance() < hitRadius) {
+                                            val fromLetter = fromKey.substring(2)[0]
+                                            val toLetter = nearestTarget.key.substring(2)[0]
+                                            if (fromIsLetter) evaluate(fromLetter, toLetter) else evaluate(toLetter, fromLetter)
+                                        }
+                                    }
+                                    dragFromKey = null
+                                    dragCurrentPos = null
+                                },
+                                onDragCancel = {
+                                    dragFromKey = null
+                                    dragCurrentPos = null
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxHeight(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            choices.forEach { c ->
+                            letters.forEach { c ->
+                                val isMatched = c in matched
+                                val key = "$LETTER_PREFIX$c"
                                 LetterChip(
-                                    letter = c,
-                                    size = metrics.choiceChipSize,
-                                    state = if (wrongLetter == c) ChoiceState.WRONG else ChoiceState.IDLE,
-                                    onClick = { onPick(c) }
+                                    letter = if (isMatched) ' ' else c,
+                                    size = bigChipSize,
+                                    fontSize = (bigChipSize.value * 0.48f).sp,
+                                    state = when {
+                                        isMatched -> ChoiceState.CORRECT
+                                        dragFromKey == key -> ChoiceState.SELECTED
+                                        lastWrongPair?.first == c -> ChoiceState.WRONG
+                                        else -> ChoiceState.IDLE
+                                    },
+                                    enabled = !isMatched,
+                                    modifier = Modifier.onGloballyPositioned { coords ->
+                                        val container = containerCoords ?: return@onGloballyPositioned
+                                        val center = Offset(coords.size.width / 2f, coords.size.height / 2f)
+                                        chipPositions[key] = container.localPositionOf(coords, center)
+                                    }
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxHeight(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            sounds.forEach { c ->
+                                val isMatched = c in matched
+                                val key = "$SOUND_PREFIX$c"
+                                SoundTile(
+                                    state = when {
+                                        isMatched -> ChoiceState.CORRECT
+                                        dragFromKey == key -> ChoiceState.SELECTED
+                                        lastWrongPair?.second == c -> ChoiceState.WRONG
+                                        else -> ChoiceState.IDLE
+                                    },
+                                    size = bigChipSize,
+                                    onClick = { audio.playLetterSound(c) },
+                                    modifier = Modifier.onGloballyPositioned { coords ->
+                                        val container = containerCoords ?: return@onGloballyPositioned
+                                        val center = Offset(coords.size.width / 2f, coords.size.height / 2f)
+                                        chipPositions[key] = container.localPositionOf(coords, center)
+                                    }
                                 )
                             }
                         }
                     }
-                )
+
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        val from = dragFromKey?.let { chipPositions[it] }
+                        val to = dragCurrentPos
+                        if (from != null && to != null) {
+                            drawLine(SunOrange, from, to, strokeWidth = 10f, cap = StrokeCap.Round)
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = reveal != null,
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                reveal?.let { item ->
+                    PictureChoiceCard(image = item.image, label = item.word, imageSize = metrics.choiceImageSize, onClick = {})
+                }
             }
         }
 

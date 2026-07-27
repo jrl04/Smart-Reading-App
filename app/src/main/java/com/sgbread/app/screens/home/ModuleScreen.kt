@@ -28,23 +28,25 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sgbread.app.R
 import com.sgbread.app.audio.AudioManager
+import com.sgbread.app.data.FarmIconKey
 import com.sgbread.app.data.ModuleInfo
 import com.sgbread.app.ui.components.ArtworkHotspot
 import com.sgbread.app.ui.components.ArtworkHotspotOverlay
+import com.sgbread.app.ui.components.FarmTile
 import com.sgbread.app.ui.theme.SgbReadTheme
 import com.sgbread.app.ui.theme.CreamWhite
 import com.sgbread.app.ui.theme.TextBrown
 
 private val MODE_1_HOTSPOTS = listOf(
     ArtworkHotspot("trace_letter", "Open Letter Trace", 205f, 925f, 735f, 1165f),
-    ArtworkHotspot("letter_basket", "Open Letter Hunt", 190f, 1165f, 740f, 1395f),
+    ArtworkHotspot("letter_basket", "Open Find the Letter", 190f, 1165f, 740f, 1395f),
     ArtworkHotspot("match_case", "Open Letter Match", 190f, 1395f, 740f, 1622f)
 )
 
 private val MODE_2_HOTSPOTS = listOf(
-    ArtworkHotspot("listen_match", "Open Listen and Match", 145f, 830f, 795f, 1065f),
-    ArtworkHotspot("tap_letter", "Open Tap Letter", 145f, 1065f, 795f, 1300f),
-    ArtworkHotspot("letter_hunt", "Open Letter Hunt", 145f, 1300f, 795f, 1540f)
+    ArtworkHotspot("listen_match", "Open Listen and Match the Sound", 145f, 830f, 795f, 1065f),
+    ArtworkHotspot("tap_letter", "Open Match the Letter and Sound", 145f, 1065f, 795f, 1300f),
+    ArtworkHotspot("letter_hunt", "Open Find the Sound", 145f, 1300f, 795f, 1540f)
 )
 
 private val MODE_3_HOTSPOTS = listOf(
@@ -53,8 +55,8 @@ private val MODE_3_HOTSPOTS = listOf(
 )
 
 private val MODE_4_HOTSPOTS = listOf(
-    ArtworkHotspot("digraph_build", "Open Listen and Build", 75f, 675f, 630f, 1035f),
-    ArtworkHotspot("picture_word_match", "Open Picture-to-Word Match", 60f, 1035f, 860f, 1338f),
+    ArtworkHotspot("digraph_build", "Open Listen and Match the Digraph", 75f, 675f, 630f, 1035f),
+    ArtworkHotspot("picture_word_match", "Open Match the Picture and Word", 60f, 1035f, 860f, 1338f),
     ArtworkHotspot("digraph_hunt", "Open Digraph Hunt", 170f, 1338f, 825f, 1610f)
 )
 
@@ -117,6 +119,21 @@ private fun ModuleScreenContent(
             enabled = selectorsEnabled,
             onSelected = onActivitySelected
         )
+
+        // Module 3's artwork only has room baked in for its original two activities;
+        // the new third activity gets a small Compose-drawn tile in the blank sky/field
+        // area above the two cards instead of requiring new artwork.
+        if (module.number == 3) {
+            FarmTile(
+                icon = FarmIconKey.CAT,
+                title = "Match the Picture and Word",
+                onClick = { if (selectorsEnabled) onActivitySelected("picture_word_match_cvc") },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 100.dp)
+            )
+        }
 
         IconButton(
             onClick = onBack,
