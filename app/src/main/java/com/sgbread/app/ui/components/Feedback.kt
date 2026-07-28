@@ -48,11 +48,12 @@ fun ReinforcementBanner(
     modifier: Modifier = Modifier
 ) {
     LaunchedEffect(feedback, playAudio) {
-        val message = when (feedback) {
-            is AnswerFeedback.Correct -> feedback.message
-            is AnswerFeedback.Incorrect -> feedback.message
-            AnswerFeedback.None -> null
-        }
+        // Correct-answer audio is owned explicitly by each screen's own audio sequence (see
+        // AudioController.playCorrectAnswerSequence), which needs to control exactly when the
+        // praise line plays relative to the target recording -- auto-playing it here too would
+        // be a second, uncoordinated copy of the same line. Only the incorrect-answer nudge
+        // still auto-plays: there's no equivalent explicit sequence for it to duplicate.
+        val message = (feedback as? AnswerFeedback.Incorrect)?.message
         if (playAudio && message != null) audio?.playRecordedPrompt(message)
     }
     AnimatedVisibility(

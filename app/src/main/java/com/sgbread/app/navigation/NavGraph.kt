@@ -8,6 +8,7 @@ import androidx.navigation.compose.rememberNavController
 import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.data.Modules
 import com.sgbread.app.progress.ProgressViewModel
+import com.sgbread.app.screens.home.AboutScreen
 import com.sgbread.app.screens.home.HomeScreen
 import com.sgbread.app.screens.home.ModuleScreen
 import com.sgbread.app.screens.home.ProfileScreen
@@ -28,6 +29,7 @@ object Routes {
     const val HOME = "home"
     const val MODULE = "module/{moduleId}"
     const val PROFILE = "profile"
+    const val ABOUT = "about"
     fun module(moduleId: String) = "module/$moduleId"
 }
 
@@ -43,13 +45,21 @@ fun SgbNavGraph(
             HomeScreen(
                 audio = audio,
                 onModuleSelected = { moduleId -> navController.navigate(Routes.module(moduleId)) },
-                onProfileSelected = { navController.navigate(Routes.PROFILE) }
+                onProfileSelected = { navController.navigate(Routes.PROFILE) },
+                onAboutSelected = { navController.navigate(Routes.ABOUT) }
             )
         }
 
         composable(Routes.PROFILE) {
             ProfileScreen(
                 progressViewModel = progressViewModel,
+                audio = audio,
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Routes.ABOUT) {
+            AboutScreen(
                 audio = audio,
                 onBack = { navController.popBackStack() }
             )

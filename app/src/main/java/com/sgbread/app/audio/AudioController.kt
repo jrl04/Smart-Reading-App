@@ -21,6 +21,12 @@ sealed interface AudioItem {
     data class RawResource(@RawRes val resId: Int, val key: String, val rate: Float = 1f) : AudioItem
     data class Word(val text: String, val rate: Float = 1f) : AudioItem
     data class LetterSound(val letter: Char) : AudioItem
+    /** The recorded *name* of a letter (e.g. "ay" for A), distinct from [LetterSound]'s
+     * phonetic sound -- only for activities that specifically teach letter names. */
+    data class LetterName(val letter: Char) : AudioItem
+    /** A digraph's blended phoneme (e.g. "ch"), falling back to spelling it letter-by-letter
+     * when no dedicated recording exists yet -- same resolution [AudioController.playDigraphSound] uses. */
+    data class DigraphSound(val pattern: String) : AudioItem
     data class Tts(val text: String, val rate: Float = 1f) : AudioItem
     data class SoundEffect(val sfx: Sfx) : AudioItem
 }

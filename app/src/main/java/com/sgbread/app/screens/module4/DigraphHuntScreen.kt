@@ -14,6 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,8 +25,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.sgbread.app.audio.AudioItem
 import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.audio.Sfx
+import com.sgbread.app.audio.playCorrectAnswerSequence
 import com.sgbread.app.data.DIGRAPH_PATTERNS
 import com.sgbread.app.data.Praise
 import com.sgbread.app.ui.components.ActivityCompleteOverlay
@@ -42,6 +45,7 @@ import com.sgbread.app.ui.components.dropBasketGestures
 import com.sgbread.app.ui.components.rememberDropBasketState
 import com.sgbread.app.ui.theme.SgbReadTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** A single scattered digraph card: the round's correct match, or a distractor pattern. */
 private data class HuntCard(val id: Int, val pattern: String, val isTarget: Boolean)
@@ -74,6 +78,7 @@ fun DigraphHuntScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
     val target = huntRounds[roundIndex]
     val dropState = rememberDropBasketState<Int>(roundIndex)
     var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val scope = rememberCoroutineScope()
 
     fun speakPrompt() = audio.playDigraphSound(target)
     LaunchedEffect(roundIndex) {
@@ -86,9 +91,19 @@ fun DigraphHuntScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
         val card = cards.firstOrNull { it.id == cardId } ?: return
         if (card.isTarget) {
             lockInput = true
-            audio.playSfx(Sfx.CORRECT)
             dropState.reset()
             feedback = AnswerFeedback.Correct(Praise.randomCorrect())
+            scope.launch {
+                audio.playCorrectAnswerSequence(target = listOf(AudioItem.DigraphSound(target)))
+                feedback = AnswerFeedback.None
+                lockInput = false
+                if (roundIndex == huntRounds.lastIndex) {
+                    audio.playSfx(Sfx.HARVEST)
+                    finished = true
+                } else {
+                    roundIndex += 1
+                }
+            }
         } else {
             audio.playSfx(Sfx.INCORRECT)
             lastWrongId = cardId
@@ -98,18 +113,7 @@ fun DigraphHuntScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
     }
 
     LaunchedEffect(feedback) {
-        val current = feedback
-        if (current is AnswerFeedback.Correct) {
-            delay(1400)
-            feedback = AnswerFeedback.None
-            lockInput = false
-            if (roundIndex == huntRounds.lastIndex) {
-                audio.playSfx(Sfx.HARVEST)
-                finished = true
-            } else {
-                roundIndex += 1
-            }
-        } else if (current is AnswerFeedback.Incorrect) {
+        if (feedback is AnswerFeedback.Incorrect) {
             delay(900)
             feedback = AnswerFeedback.None
             lastWrongId = null

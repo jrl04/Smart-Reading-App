@@ -43,7 +43,10 @@ import com.sgbread.app.ui.theme.CreamWhite
 import com.sgbread.app.ui.theme.SunYellow
 import com.sgbread.app.ui.theme.TextBrown
 
+private const val ABOUT_KEY = "about"
+
 private val HOME_HOTSPOTS = listOf(
+    ArtworkHotspot(ABOUT_KEY, "About SGB-READ", 110f, 130f, 830f, 360f),
     ArtworkHotspot("module1", "Open Letter module", 130f, 985f, 462f, 1332f),
     ArtworkHotspot("module2", "Open Phonics module", 475f, 985f, 808f, 1332f),
     ArtworkHotspot("module3", "Open Blending module", 130f, 1335f, 462f, 1670f),
@@ -54,7 +57,8 @@ private val HOME_HOTSPOTS = listOf(
 fun HomeScreen(
     audio: AudioManager,
     onModuleSelected: (String) -> Unit,
-    onProfileSelected: () -> Unit
+    onProfileSelected: () -> Unit,
+    onAboutSelected: () -> Unit
 ) {
     val isAudioPlaying by audio.isPlaying.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
@@ -66,7 +70,8 @@ fun HomeScreen(
         selectorsEnabled = !isAudioPlaying,
         onPlayIntro = { audio.playRawResource(R.raw.intro, key = "home-intro") },
         onModuleSelected = onModuleSelected,
-        onProfileSelected = onProfileSelected
+        onProfileSelected = onProfileSelected,
+        onAboutSelected = onAboutSelected
     )
 }
 
@@ -75,7 +80,8 @@ private fun HomeScreenContent(
     selectorsEnabled: Boolean,
     onPlayIntro: () -> Unit,
     onModuleSelected: (String) -> Unit,
-    onProfileSelected: () -> Unit
+    onProfileSelected: () -> Unit,
+    onAboutSelected: () -> Unit
 ) {
     val homeArt: Painter = painterResource(R.drawable.home_portrait)
 
@@ -91,7 +97,7 @@ private fun HomeScreenContent(
         ArtworkHotspotOverlay(
             hotspots = HOME_HOTSPOTS,
             enabled = selectorsEnabled,
-            onSelected = onModuleSelected
+            onSelected = { key -> if (key == ABOUT_KEY) onAboutSelected() else onModuleSelected(key) }
         )
 
         Box(
@@ -134,7 +140,8 @@ private fun HomeScreenPreview() {
             selectorsEnabled = true,
             onPlayIntro = {},
             onModuleSelected = {},
-            onProfileSelected = {}
+            onProfileSelected = {},
+            onAboutSelected = {}
         )
     }
 }

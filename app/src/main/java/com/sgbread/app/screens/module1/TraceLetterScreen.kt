@@ -59,8 +59,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.sgbread.app.audio.AudioItem
 import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.audio.Sfx
+import com.sgbread.app.audio.playCorrectAnswerSequence
 import com.sgbread.app.data.LettersBank
 import com.sgbread.app.ui.components.ActivityCompleteOverlay
 import com.sgbread.app.ui.components.ActivityScaffold
@@ -77,7 +79,6 @@ private const val SAMPLE_GRID = 18
 // Requires most of the glyph's interior to be covered (not just a rough scribble)
 // before the trace counts as complete.
 private const val COMPLETION_THRESHOLD = 0.9f
-private const val LETTER_POPUP_MS = 1900L
 
 /** The traceable region of a glyph: its filled outline plus a grid of interior sample
  * points used to measure how much of the letter the child has actually covered. */
@@ -267,11 +268,6 @@ fun TraceLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
         audio.playLetterName(item.letter)
     }
 
-    // Completion repeats the recorded letter name, then reveals its vocabulary word.
-    fun speakCompletion() {
-        audio.speakLetterNameThenWord(item.letter, item.word, rate = 0.85f)
-    }
-
     var hasIntroduced by remember { mutableStateOf(false) }
 
     LaunchedEffect(letterIndex) {
@@ -288,18 +284,14 @@ fun TraceLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () ->
         audio.playLetterName(item.letter)
     }
 
-    // Advance only once BOTH the uppercase and lowercase forms have been traced.
+    // Advance only once BOTH the uppercase and lowercase forms have been traced. The popup
+    // stays up for exactly as long as the audio sequence takes -- no separate fixed timer.
     LaunchedEffect(upperDone, lowerDone) {
         if (upperDone && lowerDone && !letterPopupVisible) {
-            audio.playSfx(Sfx.CORRECT)
-            speakCompletion()
             letterPopupVisible = true
-        }
-    }
-
-    LaunchedEffect(letterPopupVisible) {
-        if (letterPopupVisible) {
-            delay(LETTER_POPUP_MS)
+            audio.playCorrectAnswerSequence(
+                target = listOf(AudioItem.LetterName(item.letter), AudioItem.Word(item.word))
+            )
             letterPopupVisible = false
             if (letterIndex == traceLetters.lastIndex) {
                 audio.playSfx(Sfx.HARVEST)

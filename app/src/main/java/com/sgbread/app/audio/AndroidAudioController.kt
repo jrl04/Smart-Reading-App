@@ -251,25 +251,64 @@ class AndroidAudioController private constructor(context: Context) : AudioContro
     override suspend fun playSequence(sounds: List<AudioItem>) {
         if (sounds.isEmpty()) return
         suspendCancellableCoroutine<Unit> { cont ->
-            val requests = sounds.dropLast(1).map { toPlaybackRequest(it, onComplete = null) } +
-                toPlaybackRequest(sounds.last(), onComplete = { if (cont.isActive) cont.resume(Unit) })
+            val allRequests = sounds.flatMap { toPlaybackRequests(it, onComplete = null) }
+            if (allRequests.isEmpty()) {
+                cont.resume(Unit)
+                return@suspendCancellableCoroutine
+            }
+            val requests = allRequests.dropLast(1) +
+                withOnComplete(allRequests.last()) { if (cont.isActive) cont.resume(Unit) }
             cont.invokeOnCancellation { stopCurrentAudio() }
             enqueue(requests, debounce = false)
         }
     }
 
-    private fun toPlaybackRequest(item: AudioItem, onComplete: (() -> Unit)?): PlaybackRequest = when (item) {
-        is AudioItem.RawResource -> PlaybackRequest.Recorded(item.resId, "raw-item:${item.key}", item.rate, onComplete)
-        is AudioItem.Word -> resolvePrompt(item.text, item.rate, onComplete)
-        is AudioItem.LetterSound -> {
-            val normalized = item.letter.uppercaseChar()
-            letterSoundIds[normalized]?.let {
-                PlaybackRequest.Recorded(it, "letter-sound:$normalized", onComplete = onComplete)
-            } ?: resolvePrompt(normalized.toString(), 1f, onComplete)
-        }
-        is AudioItem.Tts -> PlaybackRequest.Synthesized(item.text, "explicit-tts:${item.text}", item.rate, onComplete)
+    /** Expands one [AudioItem] into the one-or-more [PlaybackRequest]s it takes to play it --
+     * almost always one, except [AudioItem.DigraphSound] falling back to spelling a digraph's
+     * letters out individually when no blended-phoneme recording exists for it yet. */
+    private fun toPlaybackRequests(item: AudioItem, onComplete: (() -> Unit)?): List<PlaybackRequest> = when (item) {
+        is AudioItem.RawResource -> listOf(PlaybackRequest.Recorded(item.resId, "raw-item:${item.key}", item.rate, onComplete))
+        is AudioItem.Word -> listOf(resolvePrompt(item.text, item.rate, onComplete))
+        is AudioItem.LetterSound -> listOf(letterSoundRequest(item.letter, onComplete))
+        is AudioItem.LetterName -> listOf(letterNameRequest(item.letter, onComplete))
+        is AudioItem.DigraphSound -> digraphRequests(item.pattern, onComplete)
+        is AudioItem.Tts -> listOf(PlaybackRequest.Synthesized(item.text, "explicit-tts:${item.text}", item.rate, onComplete))
         is AudioItem.SoundEffect ->
-            PlaybackRequest.Recorded(soundResources.getValue(item.sfx), "sfx-item:${item.sfx}", onComplete = onComplete)
+            listOf(PlaybackRequest.Recorded(soundResources.getValue(item.sfx), "sfx-item:${item.sfx}", onComplete = onComplete))
+    }
+
+    private fun withOnComplete(request: PlaybackRequest, onComplete: () -> Unit): PlaybackRequest = when (request) {
+        is PlaybackRequest.Recorded -> request.copy(onComplete = onComplete)
+        is PlaybackRequest.Synthesized -> request.copy(onComplete = onComplete)
+    }
+
+    private fun letterSoundRequest(letter: Char, onComplete: (() -> Unit)?): PlaybackRequest {
+        val normalized = letter.uppercaseChar()
+        return letterSoundIds[normalized]?.let {
+            PlaybackRequest.Recorded(it, "letter-sound:$normalized", onComplete = onComplete)
+        } ?: resolvePrompt(normalized.toString(), 1f, onComplete)
+    }
+
+    private fun letterNameRequest(letter: Char, onComplete: (() -> Unit)?): PlaybackRequest {
+        val normalized = letter.uppercaseChar()
+        return letterNameSoundIds[normalized]?.let {
+            PlaybackRequest.Recorded(it, "letter-name:$normalized", onComplete = onComplete)
+        } ?: resolvePrompt(normalized.toString(), 1f, onComplete)
+    }
+
+    /** A digraph's blended phoneme if a matching res/raw/digraph_<pattern>.mp3 recording
+     * exists, else its letters' sounds spelled out one at a time -- the exact resolution
+     * [playDigraphSound] already used, now shared so it also works through the
+     * [AudioItem.DigraphSound]/[playSequence] suspend path. */
+    private fun digraphRequests(pattern: String, onComplete: (() -> Unit)?): List<PlaybackRequest> {
+        val resourceName = "digraph_${pattern.lowercase(Locale.US)}"
+        val resourceId = appContext.resources.getIdentifier(resourceName, "raw", appContext.packageName)
+        return if (resourceId != 0) {
+            listOf(PlaybackRequest.Recorded(resourceId, "raw:$resourceName", onComplete = onComplete))
+        } else {
+            val letters = pattern.toList()
+            letters.dropLast(1).map { letterSoundRequest(it, null) } + letterSoundRequest(letters.last(), onComplete)
+        }
     }
 
     override fun speak(text: String, rate: Float) {
@@ -447,17 +486,11 @@ class AndroidAudioController private constructor(context: Context) : AudioContro
     }
 
     /** Plays a true blended digraph phoneme recording if one has been supplied (for
-     * example res/raw/digraph_ch.mp3), falling back to [playPatternSound]'s letter-by-letter
-     * spelling when no such recording exists yet. Upgrades automatically the moment a
-     * matching digraph_<pattern>.mp3 is added -- no code change needed. */
+     * example res/raw/digraph_ch.mp3), falling back to spelling the pattern's letters out
+     * one at a time (see [digraphRequests]) when no such recording exists yet. Upgrades
+     * automatically the moment a matching digraph_<pattern>.mp3 is added -- no code change needed. */
     override fun playDigraphSound(pattern: String) {
-        val resourceName = "digraph_${pattern.lowercase(Locale.US)}"
-        val resourceId = appContext.resources.getIdentifier(resourceName, "raw", appContext.packageName)
-        if (resourceId != 0) {
-            enqueue(listOf(PlaybackRequest.Recorded(resourceId, "raw:$resourceName")), debounce = false)
-        } else {
-            playPatternSound(pattern)
-        }
+        enqueue(digraphRequests(pattern, onComplete = null), debounce = false)
     }
 
     private fun resolvePrompt(

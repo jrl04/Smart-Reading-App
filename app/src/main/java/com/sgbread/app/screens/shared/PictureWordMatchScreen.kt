@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,8 +31,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import com.sgbread.app.audio.AudioItem
 import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.audio.Sfx
+import com.sgbread.app.audio.playCorrectAnswerSequence
 import com.sgbread.app.data.FarmIconKey
 import com.sgbread.app.data.Praise
 import com.sgbread.app.ui.components.ActivityCompleteOverlay
@@ -44,6 +47,7 @@ import com.sgbread.app.ui.theme.IncorrectRed
 import com.sgbread.app.ui.theme.SunOrange
 import com.sgbread.app.util.rememberChoicesAvoidingRepeat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** One round's picture + correct spelling for the shared Picture-to-Word Match mechanic.
  * [pattern], when set (a digraph like "ch"), is highlighted inside [word] after a correct
@@ -93,9 +97,9 @@ fun PictureWordMatchScreen(
     var roundIndex by remember { mutableStateOf(0) }
     var feedback by remember { mutableStateOf<AnswerFeedback>(AnswerFeedback.None) }
     var wrongWord by remember { mutableStateOf<String?>(null) }
-    var pendingPraise by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
     var revealedCorrect by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     val round = rounds[roundIndex]
     val roundChoiceWords = remember(roundIndex) {
@@ -119,13 +123,23 @@ fun PictureWordMatchScreen(
     }
 
     fun onPick(word: String) {
-        if (feedback !is AnswerFeedback.None || pendingPraise) return
+        if (feedback !is AnswerFeedback.None) return
         if (word == round.word) {
             revealedCorrect = true
-            // Correct-answer confirmation: the digraph's sound (if any), then the whole word.
-            if (round.pattern != null) audio.playDigraphSound(round.pattern)
-            audio.playWord(round.word, rate = 0.9f)
-            pendingPraise = true
+            feedback = AnswerFeedback.Correct(Praise.randomCorrect())
+            scope.launch {
+                // Correct-answer confirmation: the digraph's sound (if any), then the whole word.
+                audio.playCorrectAnswerSequence(
+                    target = listOfNotNull(round.pattern?.let { AudioItem.DigraphSound(it) }) + AudioItem.Word(round.word)
+                )
+                feedback = AnswerFeedback.None
+                if (roundIndex == rounds.lastIndex) {
+                    audio.playSfx(Sfx.HARVEST)
+                    finished = true
+                } else {
+                    roundIndex += 1
+                }
+            }
         } else {
             audio.playSfx(Sfx.INCORRECT)
             wrongWord = word
@@ -133,27 +147,8 @@ fun PictureWordMatchScreen(
         }
     }
 
-    LaunchedEffect(pendingPraise) {
-        if (pendingPraise) {
-            delay(900)
-            audio.playSfx(Sfx.CORRECT)
-            feedback = AnswerFeedback.Correct(Praise.randomCorrect())
-            pendingPraise = false
-        }
-    }
-
     LaunchedEffect(feedback) {
-        val current = feedback
-        if (current is AnswerFeedback.Correct) {
-            delay(1400)
-            feedback = AnswerFeedback.None
-            if (roundIndex == rounds.lastIndex) {
-                audio.playSfx(Sfx.HARVEST)
-                finished = true
-            } else {
-                roundIndex += 1
-            }
-        } else if (current is AnswerFeedback.Incorrect) {
+        if (feedback is AnswerFeedback.Incorrect) {
             delay(900)
             feedback = AnswerFeedback.None
         }

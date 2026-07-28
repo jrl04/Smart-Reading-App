@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,8 +38,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.sgbread.app.audio.AudioItem
 import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.audio.Sfx
+import com.sgbread.app.audio.playCorrectAnswerSequence
 import com.sgbread.app.data.LettersBank
 import com.sgbread.app.data.PhonicsItem
 import com.sgbread.app.ui.components.ActivityCompleteOverlay
@@ -57,6 +60,7 @@ import com.sgbread.app.ui.theme.CreamWhite
 import com.sgbread.app.ui.theme.SgbReadTheme
 import com.sgbread.app.ui.theme.SoilBrown
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 /** One of the five scattered cards for a round: either a match for the target letter
@@ -65,7 +69,6 @@ import kotlin.random.Random
 private data class HuntCard(val id: Int, val letter: Char, val isTarget: Boolean, val found: Boolean = false)
 
 private const val CARDS_PER_ROUND = 5
-private const val WORD_POPUP_MS = 1900L
 
 private fun buildCards(target: PhonicsItem): List<HuntCard> {
     // Always both cases of the target letter, so the child practices recognizing it either way.
@@ -126,6 +129,7 @@ fun LetterBasketScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -
 
     val dropState = rememberDropBasketState<Int>(roundIndex)
     var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val scope = rememberCoroutineScope()
 
     fun instructions() = audio.playRecordedPrompt("Find all the matching letters.", rate = 0.9f)
     LaunchedEffect(Unit) { instructions() }
@@ -142,8 +146,19 @@ fun LetterBasketScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -
             dropState.reset()
             if (cards.none { it.isTarget && !it.found }) {
                 lockInput = true
-                audio.playWord(target.word, rate = 0.9f)
                 wordPopupVisible = true
+                // Popup stays up for exactly as long as the audio sequence takes.
+                scope.launch {
+                    audio.playCorrectAnswerSequence(target = listOf(AudioItem.Word(target.word)))
+                    wordPopupVisible = false
+                    lockInput = false
+                    if (roundIndex == basketRounds.size - 1) {
+                        audio.playSfx(Sfx.HARVEST)
+                        finished = true
+                    } else {
+                        roundIndex += 1
+                    }
+                }
             }
         } else {
             audio.playSfx(Sfx.INCORRECT)
@@ -158,20 +173,6 @@ fun LetterBasketScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -
             delay(900)
             feedback = AnswerFeedback.None
             lastWrongId = null
-        }
-    }
-
-    LaunchedEffect(wordPopupVisible) {
-        if (wordPopupVisible) {
-            delay(WORD_POPUP_MS)
-            wordPopupVisible = false
-            lockInput = false
-            if (roundIndex == basketRounds.size - 1) {
-                audio.playSfx(Sfx.HARVEST)
-                finished = true
-            } else {
-                roundIndex += 1
-            }
         }
     }
 

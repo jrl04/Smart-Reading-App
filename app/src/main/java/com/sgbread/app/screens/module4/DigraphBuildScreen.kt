@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,8 +27,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.sgbread.app.audio.AudioItem
 import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.audio.Sfx
+import com.sgbread.app.audio.playCorrectAnswerSequence
 import com.sgbread.app.data.DIGRAPH_PATTERNS
 import com.sgbread.app.data.Praise
 import com.sgbread.app.ui.components.ActivityCompleteOverlay
@@ -42,6 +45,7 @@ import com.sgbread.app.ui.theme.RiceGreenDark
 import com.sgbread.app.ui.theme.SgbReadTheme
 import com.sgbread.app.util.rememberChoicesAvoidingRepeat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Listen and Match the Digraph (Digraph Sounds): a digraph sound plays and the child taps
@@ -55,8 +59,8 @@ fun DigraphSoundsScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
     var roundIndex by remember { mutableStateOf(0) }
     var feedback by remember { mutableStateOf<AnswerFeedback>(AnswerFeedback.None) }
     var wrongPattern by remember { mutableStateOf<String?>(null) }
-    var pendingPraise by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     val target = rounds[roundIndex]
     val roundChoiceOptions = remember(roundIndex) {
@@ -72,9 +76,19 @@ fun DigraphSoundsScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
     }
 
     fun onPick(pattern: String) {
-        if (feedback !is AnswerFeedback.None || pendingPraise) return
+        if (feedback !is AnswerFeedback.None) return
         if (pattern == target) {
-            pendingPraise = true
+            feedback = AnswerFeedback.Correct(Praise.randomCorrect())
+            scope.launch {
+                audio.playCorrectAnswerSequence(target = listOf(AudioItem.DigraphSound(target)))
+                feedback = AnswerFeedback.None
+                if (roundIndex == rounds.lastIndex) {
+                    audio.playSfx(Sfx.HARVEST)
+                    finished = true
+                } else {
+                    roundIndex += 1
+                }
+            }
         } else {
             audio.playSfx(Sfx.INCORRECT)
             wrongPattern = pattern
@@ -82,26 +96,8 @@ fun DigraphSoundsScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () 
         }
     }
 
-    LaunchedEffect(pendingPraise) {
-        if (pendingPraise) {
-            audio.playSfx(Sfx.CORRECT)
-            feedback = AnswerFeedback.Correct(Praise.randomCorrect())
-            pendingPraise = false
-        }
-    }
-
     LaunchedEffect(feedback) {
-        val current = feedback
-        if (current is AnswerFeedback.Correct) {
-            delay(1200)
-            feedback = AnswerFeedback.None
-            if (roundIndex == rounds.lastIndex) {
-                audio.playSfx(Sfx.HARVEST)
-                finished = true
-            } else {
-                roundIndex += 1
-            }
-        } else if (current is AnswerFeedback.Incorrect) {
+        if (feedback is AnswerFeedback.Incorrect) {
             delay(900)
             feedback = AnswerFeedback.None
         }

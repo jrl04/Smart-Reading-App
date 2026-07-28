@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,8 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sgbread.app.audio.AudioItem
 import com.sgbread.app.audio.AudioManager
 import com.sgbread.app.audio.Sfx
+import com.sgbread.app.audio.playCorrectAnswerSequence
 import com.sgbread.app.data.LettersBank
 import com.sgbread.app.data.Praise
 import com.sgbread.app.data.PhonicsItem
@@ -57,6 +60,7 @@ import com.sgbread.app.ui.theme.CreamWhite
 import com.sgbread.app.ui.theme.SgbReadTheme
 import com.sgbread.app.ui.theme.SunOrange
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val LETTER_PREFIX = "T:"
 private const val SOUND_PREFIX = "S:"
@@ -113,18 +117,35 @@ fun TapLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> U
     val chipPositions = remember { mutableMapOf<String, Offset>() }
     var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
+    val scope = rememberCoroutineScope()
+
     fun instructions() = audio.playRecordedPrompt("Tap a letter and match it with its sound.", rate = 0.9f)
     LaunchedEffect(Unit) { instructions() }
 
     fun evaluate(letter: Char, soundLetter: Char) {
         if (feedback !is AnswerFeedback.None) return
         if (letter == soundLetter) {
-            audio.playSfx(Sfx.CORRECT)
-            matched = matched + letter
             val item = matchTargets.first { it.letter == letter }
+            matched = matched + letter
             reveal = item
-            audio.speakLetterThenWord(item.letter, item.word)
             feedback = AnswerFeedback.Correct(Praise.randomCorrect())
+            // Reveal card stays up for exactly as long as the audio sequence takes.
+            scope.launch {
+                audio.playCorrectAnswerSequence(
+                    target = listOf(AudioItem.LetterSound(item.letter), AudioItem.Word(item.word))
+                )
+                feedback = AnswerFeedback.None
+                reveal = null
+                if (matched.size == matchTargets.size) {
+                    if (roundIndex == rounds.size - 1) {
+                        audio.playSfx(Sfx.HARVEST)
+                        finished = true
+                    } else {
+                        roundIndex += 1
+                        matched = emptySet()
+                    }
+                }
+            }
         } else {
             audio.playSfx(Sfx.INCORRECT)
             lastWrongPair = letter to soundLetter
@@ -133,26 +154,10 @@ fun TapLetterScreen(audio: AudioManager, onComplete: () -> Unit, onBack: () -> U
     }
 
     LaunchedEffect(feedback) {
-        if (feedback !is AnswerFeedback.None) {
+        if (feedback is AnswerFeedback.Incorrect) {
             delay(900)
             feedback = AnswerFeedback.None
             lastWrongPair = null
-            if (matched.size == matchTargets.size) {
-                if (roundIndex == rounds.size - 1) {
-                    audio.playSfx(Sfx.HARVEST)
-                    finished = true
-                } else {
-                    roundIndex += 1
-                    matched = emptySet()
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(reveal) {
-        if (reveal != null) {
-            delay(1400)
-            reveal = null
         }
     }
 
